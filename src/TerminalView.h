@@ -106,6 +106,7 @@ private:
     void spawnIfReady();
     QPoint pixelToCell(const QPointF &pos) const;
     // Whether the app in the terminal gets this click. Shift keeps it for selecting text here.
+    bool appOwnsSelection() const;
     bool appWantsMouse(Qt::KeyboardModifiers mods) const;
     void reportMouse(int button, const QPointF &pos, Qt::KeyboardModifiers mods, bool release = false);
     bool isCellSelected(int lineIdx, int col) const;

@@ -678,7 +678,12 @@ QString TerminalView::selectedText() const {
 }
 
 void TerminalView::copySelection() {
-    if (!m_hasSelection) return;
+    if (!m_hasSelection) {
+        // A full-screen app that took the mouse draws its own selection, so it does the copying:
+        // hand it Cmd-C (CSI u, super+c).
+        if (appOwnsSelection()) sendInput(QByteArrayLiteral("\x1b[99;9u"));
+        return;
+    }
     const QString text = m_screen.extractText(m_selAnchor, m_selActive, true);
     if (!text.isEmpty()) QApplication::clipboard()->setText(text);
 }
@@ -848,7 +853,7 @@ void TerminalView::keyPressEvent(QKeyEvent *e) {
 #endif
     if (cmd) {
         if (e->key() == Qt::Key_C && !(mods & Qt::ShiftModifier)) {
-            if (m_hasSelection) { copySelection(); e->accept(); return; }
+            if (m_hasSelection || appOwnsSelection()) { copySelection(); e->accept(); return; }
         } else if (e->key() == Qt::Key_C) {
             copySelection(); e->accept(); return;
         } else if (e->key() == Qt::Key_V) {
@@ -949,6 +954,14 @@ QString TerminalView::urlUnder(const QPointF &pos) const {
     while (unit < map.size() && map[unit] < cell.x()) ++unit;
     if (unit >= map.size() || map[unit] != cell.x()) return {};
     return urlAt(line, unit);
+}
+
+bool TerminalView::appOwnsSelection() const {
+#ifdef Q_OS_MACOS
+    return isRunning() && m_screen.usingAlternateScreen() && m_screen.mouseTracking();
+#else
+    return false;
+#endif
 }
 
 bool TerminalView::appWantsMouse(Qt::KeyboardModifiers mods) const {
@@ -1121,7 +1134,7 @@ void TerminalView::contextMenuEvent(QContextMenuEvent *e) {
     MenuStyle::apply(&menu, m_dark);
 
     auto *copyAct = menu.addAction(MenuStyle::makeIcon(MenuIcons::kCopy, m_dark), tr("Copy\t⌘C"), this, &TerminalView::copySelection);
-    copyAct->setEnabled(m_hasSelection);
+    copyAct->setEnabled(m_hasSelection || appOwnsSelection());
 
     auto *pasteAct = menu.addAction(MenuStyle::makeIcon(MenuIcons::kPaste, m_dark), tr("Paste\t⌘V"), this, &TerminalView::pasteClipboard);
     const QMimeData *cbMime = QApplication::clipboard()->mimeData();
