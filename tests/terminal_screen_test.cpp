@@ -165,6 +165,55 @@ private slots:
         s.clearBuffer();
         QCOMPARE(s.extractText(QPoint(0, 0), QPoint(15, 0)), QStringLiteral("alt content"));
     }
+
+    void resizeReflowsNarrowAndWideWithoutDataLoss() {
+        TerminalScreen s(20, 6);
+        s.feed("ABCDEFGHIJKLMNOPQR\r\n1234567890");
+        QCOMPARE(s.cursorRow(), 1);
+        QCOMPARE(s.cursorCol(), 10);
+
+        // Narrow to 6 cols: 18-char line wraps into 3 rows, 10-char line wraps into 2 rows.
+        s.resize(6, 6);
+        QCOMPARE(s.gridRow(0).wrapped, true);
+        QCOMPARE(s.gridRow(1).wrapped, true);
+        QCOMPARE(s.gridRow(2).wrapped, false);
+        QCOMPARE(s.gridRow(3).wrapped, true);
+        QCOMPARE(s.gridRow(4).wrapped, false);
+        QCOMPARE(s.cursorRow(), 4);
+        QCOMPARE(s.cursorCol(), 4);
+        QCOMPARE(s.extractText(QPoint(0, 0), QPoint(6, 4)),
+                 QStringLiteral("ABCDEFGHIJKLMNOPQR\n1234567890"));
+
+        // Widen back to 20 cols: both lines unwrap cleanly with zero lost characters.
+        s.resize(20, 6);
+        QCOMPARE(s.gridRow(0).wrapped, false);
+        QCOMPARE(s.gridRow(1).wrapped, false);
+        QCOMPARE(s.cursorRow(), 1);
+        QCOMPARE(s.cursorCol(), 10);
+        QCOMPARE(s.extractText(QPoint(0, 0), QPoint(20, 1)),
+                 QStringLiteral("ABCDEFGHIJKLMNOPQR\n1234567890"));
+    }
+
+    void resizeReflowsScrollbackAndWideChars() {
+        TerminalScreen s(10, 2);
+        s.feed("0123456789abcdef\r\n\xe4\xbd\xa0\xe5\xa5\xbdXY");
+        // Line 0 ("0123456789" wrapped) is in scrollback; "abcdef" + "你好XY" on grid.
+        QCOMPARE(s.scrollbackCount(), 1);
+
+        // Widen to 20 cols: scrollback + grid reflow so "0123456789abcdef" fits on 1 row.
+        s.resize(20, 2);
+        QCOMPARE(s.scrollbackCount(), 0);
+        QCOMPARE(s.gridRow(0).wrapped, false);
+        QCOMPARE(s.extractText(QPoint(0, 0), QPoint(20, 1)),
+                 QStringLiteral("0123456789abcdef\n\u4f60\u597dXY"));
+
+        // Narrow to 3 cols: wide chars (width 2) must not split across rows.
+        s.resize(3, 4);
+        // Expand back to 20 cols: wide chars and ASCII remain intact.
+        s.resize(20, 4);
+        QCOMPARE(s.extractText(QPoint(0, 0), QPoint(20, 1)),
+                 QStringLiteral("0123456789abcdef\n\u4f60\u597dXY"));
+    }
 };
 
 QTEST_MAIN(TerminalScreenTest)

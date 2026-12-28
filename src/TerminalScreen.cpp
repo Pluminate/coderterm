@@ -111,39 +111,198 @@ void TerminalScreen::resize(int cols, int rows) {
     rows = std::max(1, rows);
     if (cols == m_cols && rows == m_rows) return;
 
-    auto resizeGrid = [&](QVector<Line> &grid, bool isPrimary) {
-        for (Line &l : grid) {
+    const Cell defaultBlank;
+    auto isDefaultBlank = [&](const Cell &c) {
+        return c == defaultBlank;
+    };
+    auto isBlankLine = [&](const Line &l) {
+        if (l.wrapped) return false;
+        for (const Cell &c : l.cells) {
+            if (!isDefaultBlank(c)) return false;
+        }
+        return true;
+    };
+
+    // 1. Primary screen + scrollback: reflow soft-wrapped lines when width changes.
+    {
+        QVector<Line> allLines;
+        allLines.reserve(m_scrollback.size() + m_priGrid.size());
+        for (Line &l : m_scrollback) allLines.append(std::move(l));
+        for (Line &l : m_priGrid) allLines.append(std::move(l));
+        m_scrollback.clear();
+        m_priGrid.clear();
+
+        int absCurRow = m_altActive ? (int(allLines.size()) - m_rows + m_savedPri.row)
+                                    : (int(allLines.size()) - m_rows + m_curRow);
+        int absCurCol = m_altActive ? m_savedPri.col : m_curCol;
+        absCurRow = std::clamp(absCurRow, 0, std::max(0, int(allLines.size()) - 1));
+        absCurCol = std::max(0, absCurCol);
+
+        // Trim trailing completely blank lines below the cursor so they don't push content
+        // into scrollback when narrowing or leave dead space at the bottom.
+        while (allLines.size() > absCurRow + 1 && isBlankLine(allLines.last())) {
+            allLines.removeLast();
+        }
+
+        QVector<Line> reflowed;
+        int newCurRow = 0;
+        int newCurCol = 0;
+        bool cursorMapped = false;
+
+        if (cols != m_cols) {
+            reflowed.reserve(allLines.size());
+            int i = 0;
+            while (i < allLines.size()) {
+                // Collect one logical line (all consecutive physical lines linked by wrapped == true).
+                const int startIdx = i;
+                while (i + 1 < allLines.size() && allLines[i].wrapped) {
+                    ++i;
+                }
+                const int endIdx = i;
+                ++i;
+
+                QVector<Cell> logical;
+                int cursorOffset = -1;
+                for (int r = startIdx; r <= endIdx; ++r) {
+                    const QVector<Cell> &rowCells = allLines[r].cells;
+                    int take = int(rowCells.size());
+                    // Drop single padding blank cell inserted before a wrapped wide char on the next row.
+                    if (r < endIdx && take > 0 && isDefaultBlank(rowCells[take - 1]) &&
+                        !allLines[r + 1].cells.isEmpty() && (allLines[r + 1].cells[0].flags & Wide)) {
+                        --take;
+                    }
+                    if (r == absCurRow) {
+                        cursorOffset = int(logical.size()) + std::min(absCurCol, take);
+                    }
+                    for (int c = 0; c < take; ++c) {
+                        logical.append(rowCells[c]);
+                    }
+                }
+
+                // Trim trailing default-blank cells from the end of the logical line.
+                int contentLen = int(logical.size());
+                while (contentLen > 0 && isDefaultBlank(logical[contentLen - 1])) {
+                    --contentLen;
+                }
+
+                if (contentLen == 0) {
+                    const int outRow = int(reflowed.size());
+                    reflowed.append(makeLine(cols));
+                    if (cursorOffset >= 0) {
+                        newCurRow = outRow;
+                        newCurCol = std::clamp(cursorOffset, 0, cols - 1);
+                        cursorMapped = true;
+                    }
+                    continue;
+                }
+
+                // Re-wrap logical[0..contentLen) into physical rows of width `cols`.
+                int pos = 0;
+                while (pos < contentLen) {
+                    const int outRow = int(reflowed.size());
+                    Line outLine;
+                    outLine.cells.reserve(cols);
+                    const int chunkStart = pos;
+
+                    while (pos < contentLen && int(outLine.cells.size()) < cols) {
+                        const Cell &cell = logical[pos];
+                        if ((cell.flags & Wide) && int(outLine.cells.size()) == cols - 1) {
+                            // Wide glyph doesn't fit in the last column; pad and wrap to next row.
+                            outLine.cells.append(defaultBlank);
+                            break;
+                        }
+                        if ((cell.flags & Wide) && pos + 1 < contentLen && logical[pos + 1].ch == 0) {
+                            outLine.cells.append(cell);
+                            outLine.cells.append(logical[pos + 1]);
+                            pos += 2;
+                        } else {
+                            outLine.cells.append(cell);
+                            ++pos;
+                        }
+                    }
+
+                    const bool hasMore = (pos < contentLen);
+                    outLine.wrapped = hasMore;
+                    while (int(outLine.cells.size()) < cols) {
+                        outLine.cells.append(defaultBlank);
+                    }
+                    reflowed.append(std::move(outLine));
+
+                    if (cursorOffset >= 0 && !cursorMapped) {
+                        if (cursorOffset >= chunkStart && cursorOffset < pos) {
+                            newCurRow = outRow;
+                            newCurCol = std::clamp(cursorOffset - chunkStart, 0, cols - 1);
+                            cursorMapped = true;
+                        } else if (!hasMore && cursorOffset >= pos) {
+                            newCurRow = outRow;
+                            newCurCol = std::clamp(cursorOffset - chunkStart, 0, cols - 1);
+                            cursorMapped = true;
+                        }
+                    }
+                }
+            }
+        } else {
+            reflowed = std::move(allLines);
+            newCurRow = absCurRow;
+            newCurCol = std::clamp(absCurCol, 0, cols - 1);
+            cursorMapped = true;
+        }
+
+        if (!cursorMapped && !reflowed.isEmpty()) {
+            newCurRow = int(reflowed.size()) - 1;
+            newCurCol = std::clamp(absCurCol, 0, cols - 1);
+        }
+
+        // Split reflowed lines back into m_scrollback and m_priGrid (exactly `rows` lines).
+        if (reflowed.size() <= rows) {
+            m_priGrid = std::move(reflowed);
+            while (m_priGrid.size() < rows) {
+                m_priGrid.append(makeLine(cols));
+            }
+        } else {
+            const int splitIdx = std::min(int(reflowed.size()) - rows, newCurRow);
+            const int sbStart = std::max(0, splitIdx - kMaxScrollback);
+            m_scrollback.reserve(splitIdx - sbStart);
+            for (int r = sbStart; r < splitIdx; ++r) {
+                m_scrollback.append(std::move(reflowed[r]));
+            }
+            m_priGrid.reserve(rows);
+            for (int r = splitIdx; r < splitIdx + rows; ++r) {
+                m_priGrid.append(std::move(reflowed[r]));
+            }
+            newCurRow -= splitIdx;
+        }
+
+        if (m_altActive) {
+            m_savedPri.row = std::clamp(newCurRow, 0, rows - 1);
+            m_savedPri.col = std::clamp(newCurCol, 0, cols - 1);
+        } else {
+            m_curRow = std::clamp(newCurRow, 0, rows - 1);
+            m_curCol = std::clamp(newCurCol, 0, cols - 1);
+        }
+    }
+
+    // 2. Alternate screen: no reflow (TUIs redraw themselves on SIGWINCH).
+    {
+        for (Line &l : m_altGrid) {
             if (l.cells.size() < cols) {
                 const int add = cols - int(l.cells.size());
-                Cell blank;
-                for (int i = 0; i < add; ++i) l.cells.append(blank);
+                for (int i = 0; i < add; ++i) l.cells.append(defaultBlank);
             } else if (l.cells.size() > cols) {
                 l.cells.resize(cols);
             }
+            l.wrapped = false;
         }
-        if (rows < grid.size()) {
-            const int drop = int(grid.size()) - rows;
-            // On primary screen, push top lines into scrollback if cursor is below them
-            if (isPrimary && !m_altActive) {
-                const int pushToHistory = std::clamp(m_curRow - (rows - 1), 0, drop);
-                for (int i = 0; i < pushToHistory; ++i) {
-                    m_scrollback.append(grid.takeFirst());
-                    if (m_scrollback.size() > kMaxScrollback) m_scrollback.removeFirst();
-                }
-                m_curRow = std::max(0, m_curRow - pushToHistory);
-            }
-            while (grid.size() > rows) grid.removeLast();
-        } else if (rows > grid.size()) {
-            while (grid.size() < rows) grid.append(makeLine(cols));
+        while (m_altGrid.size() > rows) m_altGrid.removeLast();
+        while (m_altGrid.size() < rows) m_altGrid.append(makeLine(cols));
+        if (m_altActive) {
+            m_curRow = std::clamp(m_curRow, 0, rows - 1);
+            m_curCol = std::clamp(m_curCol, 0, cols - 1);
         }
-    };
+    }
 
-    resizeGrid(m_priGrid, true);
-    resizeGrid(m_altGrid, false);
     m_cols = cols;
     m_rows = rows;
-    m_curRow = std::clamp(m_curRow, 0, m_rows - 1);
-    m_curCol = std::clamp(m_curCol, 0, m_cols - 1);
     m_wrapPending = false;
     m_scrollTop = 0;
     m_scrollBottom = m_rows - 1;
