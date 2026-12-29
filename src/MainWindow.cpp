@@ -53,10 +53,12 @@
 namespace {
 
 bool isSystemDark() {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0) // Ubuntu 24.04 has 6.4
     if (auto *hints = QGuiApplication::styleHints()) {
         if (hints->colorScheme() == Qt::ColorScheme::Dark) return true;
         if (hints->colorScheme() == Qt::ColorScheme::Light) return false;
     }
+#endif
 #ifdef Q_OS_WIN
     QSettings reg(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
                   QSettings::NativeFormat);
@@ -215,11 +217,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     setupMenuBar();
     setupShortcuts();
     applyTheme(m_dark);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
     if (auto *hints = QGuiApplication::styleHints()) {
         connect(hints, &QStyleHints::colorSchemeChanged, this, [this](Qt::ColorScheme) {
             applyTheme(wantsDark());
         });
     }
+#endif
 }
 
 MainWindow::~MainWindow() {
