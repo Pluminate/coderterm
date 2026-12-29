@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [Unreleased]
+- Dropdown lists widen to fit their entries, so names are no longer cut to "Clau…Code".
+
+---
+
 ## [1.2.0] - 2026-12-29
 - pluminate-ai run in a pane opens as a native chat view: sessions, messages, diffs, agent and model menus.
 - Settings > Appearance: choose the theme (follow system, dark or light). The settings window is wider.

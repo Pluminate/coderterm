@@ -31,6 +31,18 @@ public:
             .arg(field, text, edge, accent, list, picked));
     }
 
+    // The list is as wide as its longest entry, however narrow the closed field is.
+    void showPopup() override {
+        view()->ensurePolished();
+        const QFontMetrics metrics(view()->font());
+        int widest = 0;
+        for (int i = 0; i < count(); ++i) widest = qMax(widest, metrics.horizontalAdvance(itemText(i)));
+        view()->setTextElideMode(Qt::ElideNone);
+        // Room for the item and list padding, the borders and a scroll bar.
+        view()->setMinimumWidth(qMax(width(), widest + 56));
+        QComboBox::showPopup();
+    }
+
 protected:
     void paintEvent(QPaintEvent *e) override {
         QComboBox::paintEvent(e);
