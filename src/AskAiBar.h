@@ -10,6 +10,7 @@ class TerminalView;
 class AskAiBar : public QFrame {
     Q_OBJECT
 public:
+    void setDark(bool dark);
     explicit AskAiBar(TerminalView *view, QWidget *parent = nullptr);
 
     void toggle();

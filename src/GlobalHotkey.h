@@ -37,9 +37,12 @@ public:
 
     // IPC for `plumterm --toggle`.
     static bool sendToggleToRunningInstance();
+    static bool sendChatToRunningInstance(const QString &dir, const QString &session);
     void startToggleServer();
 
 signals:
+    // pluminate-ai in another terminal asked for its chat to be opened here.
+    void chatRequested(const QString &dir, const QString &session);
     void activated();
 
 private:

@@ -9,6 +9,7 @@ class TerminalView;
 class TaskBar : public QFrame {
     Q_OBJECT
 public:
+    void setDark(bool dark);
     explicit TaskBar(TerminalView *view, QWidget *parent = nullptr);
 
     void toggle();

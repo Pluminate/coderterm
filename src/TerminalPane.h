@@ -5,6 +5,8 @@
 #include <QWidget>
 
 class AskAiBar;
+#include "ChatView.h"
+class QLocalSocket;
 class PaneHeader;
 class SearchBar;
 class TaskBar;
@@ -35,6 +37,9 @@ public:
     QString getProjectRunCommand(const QString &cwd = QString()) const;
     QString projectRunCommand() const;
     void showRunContextMenu(const QPoint &globalPos);
+    // Draws the chat of a program running in this pane over its terminal; false when one is showing.
+    bool openChat(QLocalSocket *socket);
+    ChatView *chat() const { return m_chat; }
     void toggleSearch();
     void toggleAi();
     void toggleTask();
@@ -66,6 +71,8 @@ private:
     AskAiBar *m_aiBar = nullptr;
     TaskBar *m_taskBar = nullptr;
     TerminalView *m_view = nullptr;
+    QPointer<ChatView> m_chat;
+    bool m_dark = true;
     bool m_isActive = false;
     bool m_attention = false;
 

@@ -23,6 +23,8 @@ public:
     void setStartupInput(const QByteArray &b);  // sent now if the shell has already spawned
     // Re-open an AI CLI session saved by aiRestoreCommand(). Call before the PTY has spawned.
     void restoreAiSession(const QString &command);
+    // Variables for this terminal's shell alone. Call before the PTY has spawned.
+    void setSpawnEnvironment(const QList<std::pair<QByteArray, QByteArray>> &vars) { m_spawnEnv = vars; }
     // Command that would bring back the AI session open in this terminal (empty if none).
     // `refresh` false returns the last answer without looking at the process (it may be dying at logout).
     QString aiRestoreCommand(bool refresh = true);
@@ -125,6 +127,7 @@ private:
 
     QString m_pendingCwd;
     QByteArray m_startupInput;
+    QList<std::pair<QByteArray, QByteArray>> m_spawnEnv;
     QString m_aiCommand;
     bool m_aiRestorePending = false;  // restored command not yet seen running
     QElapsedTimer m_aiRestoreSince;   // started when that command is sent to the shell

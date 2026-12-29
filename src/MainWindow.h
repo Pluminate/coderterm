@@ -12,6 +12,8 @@ class TerminalPane;
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
+    // A new tab on the folder, with pluminate-ai's chat in it (resuming the session, if one is named).
+    void openChatTab(const QString &dir, const QString &session = {});
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow() override;
 

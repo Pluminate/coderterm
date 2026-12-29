@@ -1,5 +1,6 @@
 #include "GlobalHotkey.h"
 #include <QApplication>
+#include <QDir>
 #include <QKeySequence>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -150,6 +151,17 @@ bool GlobalHotkey::sendToggleToRunningInstance() {
     return true;
 }
 
+bool GlobalHotkey::sendChatToRunningInstance(const QString &dir, const QString &session) {
+    QLocalSocket sock;
+    sock.connectToServer(serverName());
+    if (!sock.waitForConnected(500)) return false;
+    sock.write(QStringLiteral("chat\t%1\t%2\n").arg(dir, session).toUtf8());
+    while (!sock.canReadLine()) {
+        if (!sock.waitForReadyRead(2000)) return false;
+    }
+    return sock.readLine().trimmed() == "ok";
+}
+
 void GlobalHotkey::startToggleServer() {
     if (m_server) return;
     m_server = new QLocalServer(this);
@@ -176,9 +188,16 @@ void GlobalHotkey::startToggleServer() {
     connect(m_server, &QLocalServer::newConnection, this, [this] {
         while (QLocalSocket *c = m_server->nextPendingConnection()) {
             connect(c, &QLocalSocket::disconnected, c, &QObject::deleteLater);
-            connect(c, &QLocalSocket::readyRead, this, [c] {
+            connect(c, &QLocalSocket::readyRead, this, [this, c] {
                 while (c->canReadLine()) {
-                    if (c->readLine().trimmed() == "toggle") toggleWindows();
+                    const QByteArray line = c->readLine().trimmed();
+                    if (line == "toggle") toggleWindows();
+                    const QList<QByteArray> words = line.split('\t');
+                    if (words.value(0) != "chat") continue;
+                    const QString dir = QString::fromUtf8(words.value(1));
+                    const bool ok = QDir(dir).isAbsolute() && QDir(dir).exists();
+                    c->write(ok ? "ok\n" : "no\n");
+                    if (ok) emit chatRequested(dir, QString::fromUtf8(words.value(2)));
                 }
             });
         }

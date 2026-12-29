@@ -12,6 +12,7 @@
 #include <QMessageBox>
 #include <QVBoxLayout>
 #include <algorithm>
+#include "ComboBox.h"
 #include "CoreBridge.h"
 #include "GlobalHotkey.h"
 #include "MenuStyle.h"
@@ -69,7 +70,7 @@ private:
 
 SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
     setWindowTitle(QStringLiteral("Settings"));
-    setMinimumWidth(520);
+    setMinimumWidth(720);
     const bool dark = MenuStyle::isDark(this);
 #ifdef Q_OS_WIN
     if (HWND hwnd = reinterpret_cast<HWND>(winId())) {
@@ -128,6 +129,24 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
         return lbl;
     };
 
+    // Appearance Group
+    auto *appearanceBox = new QGroupBox(QStringLiteral("Appearance"), this);
+    auto *appearanceLayout = new QFormLayout(appearanceBox);
+    configureForm(appearanceLayout);
+
+    m_themeCombo = new ComboBox(dark, appearanceBox);
+    m_themeCombo->setMinimumWidth(240);
+    m_themeCombo->addItem(QStringLiteral("Follow system"), QStringLiteral("system"));
+    m_themeCombo->addItem(QStringLiteral("Dark"), QStringLiteral("dark"));
+    m_themeCombo->addItem(QStringLiteral("Light"), QStringLiteral("light"));
+    m_themeCombo->setCurrentIndex(qMax(0, m_themeCombo->findData(s.value(QStringLiteral("theme")).toString())));
+    auto *themeRow = new QHBoxLayout();
+    themeRow->addWidget(m_themeCombo);
+    themeRow->addStretch();
+    appearanceLayout->addRow(makeLabel(QStringLiteral("Theme:"), appearanceBox), themeRow);
+
+    mainLayout->addWidget(appearanceBox);
+
     // Shortcuts Group
     auto *shortcutsBox = new QGroupBox(QStringLiteral("Keyboard Shortcuts"), this);
     auto *shortcutsLayout = new QFormLayout(shortcutsBox);
@@ -143,6 +162,8 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
         "(e.g. Cmd+3 would stop switching to tab 3). Leave empty to disable."), shortcutsBox);
     hotkeyHint->setWordWrap(true);
     hotkeyHint->setStyleSheet(QStringLiteral("color: #64748b; font-size: 11px;"));
+    hotkeyHint->setMinimumHeight(hotkeyHint->fontMetrics().height() * 2 + 4);
+    hotkeyHint->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
     shortcutsLayout->addRow(new QWidget(shortcutsBox), hotkeyHint);
 
     m_rerunEdit = new QLineEdit(s.value(QStringLiteral("rerunShortcut")).toString(), shortcutsBox);
@@ -224,6 +245,7 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
 
 void SettingsDialog::save() {
     QJsonObject patch;
+    patch[QStringLiteral("theme")] = m_themeCombo->currentData().toString();
     patch[QStringLiteral("globalHotkey")] = m_hotkeyEdit->text().trimmed();
     patch[QStringLiteral("rerunShortcut")] = m_rerunEdit->text().trimmed();
     patch[QStringLiteral("runShortcut")] = m_runEdit->text().trimmed();

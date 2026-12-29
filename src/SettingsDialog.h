@@ -1,5 +1,6 @@
 #pragma once
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialog>
 #include <QLineEdit>
 
@@ -11,6 +12,7 @@ public:
     void save();
 
 private:
+    QComboBox *m_themeCombo = nullptr;
     QLineEdit *m_hotkeyEdit = nullptr;
     QLineEdit *m_rerunEdit = nullptr;
     QLineEdit *m_runEdit = nullptr;

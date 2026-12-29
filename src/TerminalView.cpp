@@ -185,8 +185,11 @@ void TerminalView::spawnIfReady() {
     if (!m_startRequested || m_pty != 0) return;
     m_startRequested = false;
     m_ctx = new Ctx{QPointer<TerminalView>(this)};
+    // The shell takes a copy of the environment as it starts; panes are started one at a time.
+    for (const auto &[name, value] : std::as_const(m_spawnEnv)) qputenv(name.constData(), value);
     m_pty = tp_pty_spawn(m_pendingCwd.toUtf8().constData(), quint16(m_screen.cols()), quint16(m_screen.rows()),
                          &TerminalView::onData, &TerminalView::onExit, m_ctx);
+    for (const auto &[name, value] : std::as_const(m_spawnEnv)) qunsetenv(name.constData());
     if (!m_pty) {
         delete m_ctx;
         m_ctx = nullptr;

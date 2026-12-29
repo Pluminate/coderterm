@@ -46,7 +46,9 @@ set(TP_SOURCES
   src/TaskOutputDialog.cpp src/TaskOutputDialog.h
   src/DiffViewerDialog.cpp src/DiffViewerDialog.h
   src/CommitDialog.cpp src/CommitDialog.h
-  src/SettingsDialog.cpp src/SettingsDialog.h
+  src/SettingsDialog.cpp src/SettingsDialog.h src/ComboBox.h
+  src/ChatHost.cpp src/ChatHost.h
+  src/ChatView.cpp src/ChatView.h
   src/MainWindow.cpp src/MainWindow.h
   src/GlobalHotkey.cpp src/GlobalHotkey.h
 )
@@ -103,6 +105,11 @@ function(tp_qt_test name)
 endfunction()
 tp_qt_test(terminal_screen_test)
 tp_qt_test(terminalview_test)
+qt_add_executable(chatview_test tests/chatview_test.cpp src/ChatView.cpp src/ChatView.h src/ComboBox.h src/MenuStyle.cpp)
+target_include_directories(chatview_test PRIVATE src)
+target_link_libraries(chatview_test PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg Qt6::Test)
+add_test(NAME chatview_test COMMAND chatview_test)
+set_tests_properties(chatview_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 qt_add_executable(panesplitter_test tests/panesplitter_test.cpp src/PaneSplitter.cpp)
 target_include_directories(panesplitter_test PRIVATE src)
 target_link_libraries(panesplitter_test PRIVATE Qt6::Widgets Qt6::Test)

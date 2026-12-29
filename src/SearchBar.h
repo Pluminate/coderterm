@@ -8,6 +8,7 @@ class TerminalView;
 class SearchBar : public QFrame {
     Q_OBJECT
 public:
+    void setDark(bool dark);
     explicit SearchBar(TerminalView *view, QWidget *parent = nullptr);
 
     void openSearch();

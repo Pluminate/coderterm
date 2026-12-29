@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 #include <QApplication>
+#include <QRegularExpression>
 #include <QSet>
 #include <QRegularExpression>
 #include <QCheckBox>
@@ -37,6 +38,7 @@
 #include "MenuStyle.h"
 #include "SettingsDialog.h"
 #include "TabBar.h"
+#include "ChatView.h"
 #include "TerminalPane.h"
 #include "TerminalView.h"
 #ifdef Q_OS_WIN
@@ -62,6 +64,18 @@ bool isSystemDark() {
 #else
     return true;
 #endif
+}
+
+// The theme chosen in Settings, or the system's.
+bool wantsDark() {
+    const QString theme = CoreBridge::settings().toObject().value(QStringLiteral("theme")).toString();
+    const bool dark = theme == QLatin1String("dark"), light = theme == QLatin1String("light");
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    // So that native widgets and dialogs match too.
+    const auto scheme = dark ? Qt::ColorScheme::Dark : light ? Qt::ColorScheme::Light : Qt::ColorScheme::Unknown;
+    QGuiApplication::styleHints()->setColorScheme(scheme);
+#endif
+    return dark || (!light && isSystemDark());
 }
 
 #ifdef Q_OS_WIN
@@ -195,7 +209,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     });
     connect(m_tabBar, &TabBar::windowCloseRequested, this, &QWidget::close);
 
-    m_dark = isSystemDark();
+    m_dark = wantsDark();
     MenuStyle::instance()->setProperty("dark", m_dark);
 
     setupMenuBar();
@@ -203,7 +217,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     applyTheme(m_dark);
     if (auto *hints = QGuiApplication::styleHints()) {
         connect(hints, &QStyleHints::colorSchemeChanged, this, [this](Qt::ColorScheme) {
-            applyTheme(isSystemDark());
+            applyTheme(wantsDark());
         });
     }
 }
@@ -282,7 +296,8 @@ void MainWindow::setupMenuBar() {
     auto *editMenu = bar->addMenu(tr("&Edit"));
 
     auto *copyAct = editMenu->addAction(MenuStyle::makeIcon(MenuIcons::kCopy, m_dark), tr("Copy\t⌘C"), this, [this] {
-        if (m_activePane && m_activePane->view()) m_activePane->view()->copySelection();
+        if (m_activePane && m_activePane->chat()) m_activePane->chat()->copy();
+        else if (m_activePane && m_activePane->view()) m_activePane->view()->copySelection();
     });
 #ifdef Q_OS_MACOS
     copyAct->setShortcut(QKeySequence::Copy);
@@ -291,7 +306,8 @@ void MainWindow::setupMenuBar() {
 #endif
 
     auto *pasteAct = editMenu->addAction(MenuStyle::makeIcon(MenuIcons::kPaste, m_dark), tr("Paste\t⌘V"), this, [this] {
-        if (m_activePane && m_activePane->view()) m_activePane->view()->pasteClipboard();
+        if (m_activePane && m_activePane->chat()) m_activePane->chat()->paste();
+        else if (m_activePane && m_activePane->view()) m_activePane->view()->pasteClipboard();
     });
 #ifdef Q_OS_MACOS
     pasteAct->setShortcut(QKeySequence::Paste);
@@ -300,14 +316,15 @@ void MainWindow::setupMenuBar() {
 #endif
 
     auto *selectAllAct = editMenu->addAction(MenuStyle::makeIcon(MenuIcons::kSelectAll, m_dark), tr("Select All\t⌘A"), this, [this] {
-        if (m_activePane && m_activePane->view()) m_activePane->view()->selectAllText();
+        if (m_activePane && m_activePane->chat()) m_activePane->chat()->selectAll();
+        else if (m_activePane && m_activePane->view()) m_activePane->view()->selectAllText();
     });
     selectAllAct->setShortcut(QKeySequence::SelectAll);
 
     editMenu->addSeparator();
 
     auto *clearAct = editMenu->addAction(MenuStyle::makeIcon(MenuIcons::kClear, m_dark), tr("Clear Terminal\t⌘K"), this, [this] {
-        if (m_activePane && m_activePane->view()) m_activePane->view()->clearTerminal();
+        if (m_activePane && !m_activePane->chat() && m_activePane->view()) m_activePane->view()->clearTerminal();
     });
     clearAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+K")));
 
@@ -704,9 +721,24 @@ void MainWindow::rerunLastCommand() {
     }
 }
 
+void MainWindow::openChatTab(const QString &dir, const QString &session) {
+    newTab(dir);
+    if (!m_activePane || !m_activePane->view()) return;
+    // The command is ours; only a well-formed session id is taken from the request.
+    static const QRegularExpression id(QStringLiteral("^s-[0-9a-f]+$"));
+    QByteArray command = "pluminate-ai";
+    if (id.match(session).hasMatch()) command += " resume " + session.toLatin1();
+    m_activePane->view()->setStartupInput(command + "\n");
+}
+
 void MainWindow::openSettings() {
     SettingsDialog dlg(this);
     if (dlg.exec() != QDialog::Accepted) return;
+
+    const bool dark = wantsDark();
+    for (QWidget *top : QApplication::topLevelWidgets()) {
+        if (auto *window = qobject_cast<MainWindow *>(top)) window->applyTheme(dark);
+    }
 
     const QString hotkey = CoreBridge::settings().toObject().value(QStringLiteral("globalHotkey")).toString().trimmed();
     if (hotkey == GlobalHotkey::instance()->shortcut()) return;

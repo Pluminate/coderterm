@@ -76,6 +76,18 @@ int main(int argc, char **argv) {
     //   -T/--title/-t TITLE, --class/--name X     accepted and ignored
     //   --                                        everything after is the command
     //   DIR                                       bare existing directory = start directory
+    // `plumterm --chat DIR [--chat-session ID]`: a tab with pluminate-ai's chat. A running instance takes it.
+    QString chatDir, chatSession;
+    if (const int at = args.indexOf(QStringLiteral("--chat")); at > 0 && at + 1 < args.size()) {
+        chatDir = QFileInfo(args.takeAt(at + 1)).absoluteFilePath();
+        args.removeAt(at);
+    }
+    if (const int at = args.indexOf(QStringLiteral("--chat-session")); at > 0 && at + 1 < args.size()) {
+        chatSession = args.takeAt(at + 1);
+        args.removeAt(at);
+    }
+    if (!chatDir.isEmpty() && GlobalHotkey::sendChatToRunningInstance(chatDir, chatSession)) return 0;
+
     QString initCwd;
     QStringList command;
     for (int i = 1; i < args.size(); ++i) {
@@ -110,7 +122,12 @@ int main(int argc, char **argv) {
             || QDir::cleanPath(initCwd).compare(QDir::cleanPath(QCoreApplication::applicationDirPath()), Qt::CaseInsensitive) == 0)) {
         initCwd = QDir::homePath();
     }
-    if (!command.isEmpty() || !w->restoreSession()) {
+    const bool restored = command.isEmpty() && w->restoreSession();
+    if (!restored && command.isEmpty() && !chatDir.isEmpty()) {
+        // Started for the chat alone: no empty tab beside it.
+        w->openChatTab(chatDir, chatSession);
+        chatDir.clear();
+    } else if (!restored) {
         w->newTab(initCwd);
         if (!command.isEmpty() && w->activePane() && w->activePane()->view()) {
             QStringList quoted;
@@ -146,7 +163,19 @@ int main(int argc, char **argv) {
 #endif
 
         GlobalHotkey *hotkey = GlobalHotkey::instance();
+        QObject::connect(hotkey, &GlobalHotkey::chatRequested, &app, [](const QString &dir, const QString &session) {
+            for (QWidget *top : QApplication::topLevelWidgets()) {
+                auto *window = qobject_cast<MainWindow *>(top);
+                if (!window) continue;
+                window->show();
+                window->raise();
+                window->activateWindow();
+                window->openChatTab(dir, session);
+                return;
+            }
+        });
         hotkey->startToggleServer();
+        if (!chatDir.isEmpty()) w->openChatTab(chatDir, chatSession);
         QString hotkeyError;
         const QString hotkeyText = CoreBridge::settings().toObject().value(QStringLiteral("globalHotkey")).toString();
         if (!hotkey->setShortcut(hotkeyText, &hotkeyError)) {

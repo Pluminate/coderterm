@@ -10,6 +10,9 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include "AskAiBar.h"
+#include "ChatHost.h"
+#include "ChatView.h"
+#include <QLocalSocket>
 #include "CommitDialog.h"
 #include "CoreBridge.h"
 #include "MenuStyle.h"
@@ -77,6 +80,10 @@ TerminalPane::TerminalPane(const QString &cwd, QWidget *parent)
     connect(m_header, &PaneHeader::taskIndicatorClicked, this, &TerminalPane::showTaskOutput);
     connect(m_taskBar, &TaskBar::runTaskRequested, this, &TerminalPane::runBackgroundTask);
 
+    if (const QString server = ChatHost::instance()->serverName(); !server.isEmpty()) {
+        m_view->setSpawnEnvironment({{"PLUMTERM_CHAT", server.toUtf8()},
+                                     {"PLUMTERM_PANE", ChatHost::instance()->add(this).toUtf8()}});
+    }
     m_view->start(cwd);
 }
 
@@ -95,7 +102,10 @@ void TerminalPane::setActive(bool active) {
     m_isActive = active;
     if (active) setAttention(false);
     if (m_header) m_header->setActive(active);
-    if (active && m_view && !m_searchBar->isVisible() && !m_aiBar->isVisible() && (!m_taskBar || !m_taskBar->isVisible())) {
+    if (active && m_chat) {
+        // Not away from a list or message already in use.
+        if (!m_chat->isAncestorOf(QApplication::focusWidget())) m_chat->focusInput();
+    } else if (active && m_view && !m_searchBar->isVisible() && !m_aiBar->isVisible() && (!m_taskBar || !m_taskBar->isVisible())) {
         m_view->setFocus();
     }
 }
@@ -107,7 +117,12 @@ void TerminalPane::setAttention(bool on) {
 }
 
 void TerminalPane::setDark(bool dark) {
+    m_dark = dark;
+    if (m_chat) m_chat->setDark(dark);
     if (m_header) m_header->setDark(dark);
+    if (m_searchBar) m_searchBar->setDark(dark);
+    if (m_aiBar) m_aiBar->setDark(dark);
+    if (m_taskBar) m_taskBar->setDark(dark);
     if (m_view) {
         m_view->setBackground(dark ? QColor(0x00, 0x00, 0x00) : QColor());
         m_view->setDark(dark);
@@ -210,6 +225,7 @@ void TerminalPane::showRunContextMenu(const QPoint &globalPos) {
 }
 
 void TerminalPane::runCommandInTerminal(const QString &cmd) {
+    if (m_chat) return;
     if (!m_view || cmd.isEmpty()) return;
 
     if (!m_view->isRunning()) {
@@ -269,6 +285,7 @@ void TerminalPane::runCommandInTerminal(const QString &cmd) {
 }
 
 void TerminalPane::runLastCommand() {
+    if (m_chat) return; // it would be typed at the shell behind the chat
     if (!m_view) return;
     runCommandInTerminal(projectRunCommand());
 }
@@ -282,6 +299,7 @@ QString TerminalPane::projectRunCommand() const {
 }
 
 void TerminalPane::rerunLastTypedCommand() {
+    if (m_chat) return;
     if (!m_view) return;
     const QString cmd = m_view->lastTypedCommand().trimmed();
     if (cmd.isEmpty()) { runLastCommand(); return; }
@@ -289,6 +307,7 @@ void TerminalPane::rerunLastTypedCommand() {
 }
 
 void TerminalPane::toggleSearch() {
+    if (m_chat) return;
     if (m_searchBar) {
         if (m_searchBar->isVisible()) {
             m_searchBar->closeSearch();
@@ -300,7 +319,31 @@ void TerminalPane::toggleSearch() {
     }
 }
 
+bool TerminalPane::openChat(QLocalSocket *socket) {
+    if (m_chat) return false;
+    m_searchBar->closeSearch();
+    m_aiBar->closeBar();
+    m_taskBar->closeBar();
+    m_chat = new ChatView(socket, m_dark, this);
+    static_cast<QVBoxLayout *>(layout())->addWidget(m_chat, 1);
+    m_view->hide();
+    connect(m_chat, &ChatView::activated, this, [this] { emit activated(this); });
+    connect(m_chat, &ChatView::attentionRequested, this, [this] { emit attentionRequested(this); });
+    connect(m_chat, &ChatView::closed, this, [this] {
+        if (!m_chat) return;
+        const bool focused = m_chat->isAncestorOf(QApplication::focusWidget());
+        m_chat->hide();
+        m_chat->deleteLater();
+        m_chat = nullptr;
+        m_view->show();
+        if (focused || m_isActive) m_view->setFocus();
+    });
+    if (m_isActive) m_chat->focusInput();
+    return true;
+}
+
 void TerminalPane::toggleAi() {
+    if (m_chat) return m_chat->focusInput();
     if (m_aiBar) {
         if (m_aiBar->isVisible()) {
             m_aiBar->closeBar();
