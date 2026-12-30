@@ -1,5 +1,6 @@
 #include "ChatView.h"
 #include "DiffCounts.h"
+#include "RepoSummary.h"
 #include "Busy.h"
 #include "ChatPane.h"
 #include "ComboBox.h"
@@ -35,6 +36,7 @@
 #include <QSet>
 #include <QSyntaxHighlighter>
 #include <QMenu>
+#include <QThread>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
@@ -1133,6 +1135,27 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
         if (url.scheme() == QLatin1String("https") || url.scheme() == QLatin1String("http")) QDesktopServices::openUrl(url);
     });
     top->addWidget(m_pr, 2);
+    // Above them: the branch, and what is not committed yet.
+    auto *repoRow = new QHBoxLayout();
+    repoRow->setSpacing(8);
+    m_branch = new QLabel(m_sidebar);
+    m_branch->setObjectName(QStringLiteral("branch"));
+    m_branch->setTextFormat(Qt::PlainText);
+    m_branch->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_branch->installEventFilter(this);
+    m_changes = new QLabel(m_sidebar);
+    m_changes->setObjectName(QStringLiteral("uncommitted"));
+    repoRow->addWidget(m_branch, 1);
+    repoRow->addWidget(m_changes);
+    side->addLayout(repoRow);
+    m_branch->hide();
+    m_changes->hide();
+    m_repoSoon = new QTimer(this); // states come in bursts
+    m_repoSoon->setSingleShot(true);
+    connect(m_repoSoon, &QTimer::timeout, this, [this] { readRepo(); });
+    auto *repoNow = new QTimer(this); // and files are changed by others too
+    connect(repoNow, &QTimer::timeout, this, [this] { if (isVisible() && m_sidebar->isVisible()) readRepo(); });
+    repoNow->start(10000);
     auto *gitRow = new QHBoxLayout(); // at the foot of the sessions, which leaves the header its room
     gitRow->setSpacing(6);
     side->addLayout(gitRow);
@@ -1861,7 +1884,35 @@ void ChatView::showGit() {
     Busy::set(m_push, action == QLatin1String("push"));
     Busy::set(m_gitMenu, !action.isEmpty()); // stands for all three while the sessions are closed
     for (QPushButton *button : {m_pull, m_push}) button->setToolTip(git.value("text").toString());
+    if (git.isEmpty()) {
+        m_branch->hide();
+        m_changes->hide();
+    } else if (!m_repoSoon->isActive()) {
+        m_repoSoon->start(300);
+    }
     layoutForWidth();
+}
+
+void ChatView::readRepo() {
+    const QString folder = m_state.value("git").toObject().value("folder").toString();
+    if (folder.isEmpty()) return;
+    if (m_readingRepo) return m_repoSoon->start(500);
+    m_readingRepo = true;
+    auto found = std::make_shared<RepoSummary>();
+    QThread *reader = QThread::create([found, folder] { *found = RepoSummary::read(folder); });
+    connect(reader, &QThread::finished, reader, &QObject::deleteLater);
+    connect(reader, &QThread::finished, this, [this, found, folder] {
+        m_readingRepo = false;
+        if (folder != m_state.value("git").toObject().value("folder").toString()) return m_repoSoon->start(100);
+        m_branchName = found->branch.isEmpty() ? QString() : QStringLiteral("⎇ ") + found->branch;
+        m_branch->setVisible(!m_branchName.isEmpty());
+        if (!m_branchName.isEmpty()) elide(m_branch, m_branchName);
+        m_changes->setVisible(found->added || found->removed);
+        m_changes->setText(DiffCounts::coloured(QStringLiteral("+%1 −%2").arg(found->added).arg(found->removed), m_dark));
+        m_changes->setToolTip(QStringLiteral("Not committed: %1 %2").arg(found->files)
+                                  .arg(found->files == 1 ? QStringLiteral("file") : QStringLiteral("files")));
+    });
+    reader->start();
 }
 
 // Gray, and apart from the transcript: these have not been sent yet.
@@ -2482,6 +2533,7 @@ void ChatView::writePullRequest() {
 }
 
 bool ChatView::eventFilter(QObject *obj, QEvent *e) {
+    if (obj == m_branch && e->type() == QEvent::Resize && !m_branchName.isEmpty()) elide(m_branch, m_branchName);
     if (obj == m_header && e->type() == QEvent::Resize) placePullRequest();
     if (m_pr && obj == m_pr && e->type() == QEvent::Resize) writePullRequest();
     if (obj == m_sessions->viewport()
@@ -2662,6 +2714,7 @@ void ChatView::restyle() {
         "QLabel#title { font-size: 14px; font-weight: 600; }"
         "QLabel#empty { color: @muted; font-size: 15px; padding: 60px 10px; }"
         "QLabel#cardTitle { font-weight: 600; }"
+        "QLabel#branch, QLabel#uncommitted { color: @muted; font-size: 12px; padding: 0 2px; }"
         "#sidebar { background: @panel; border-right: 1px solid @edge; }"
         "#header { background: @back; border-bottom: 1px solid @edge; }"
         "QTextBrowser { background: transparent; color: @text; font-size: 13px; selection-background-color: #2563eb; selection-color: #ffffff; }"

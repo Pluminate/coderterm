@@ -20,6 +20,7 @@
 
 #include <QCheckBox>
 #include <QDialog>
+#include <QProcess>
 #include <QStyleOptionButton>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -972,6 +973,36 @@ private slots:
         QVERIFY(push->width() >= push->fontMetrics().horizontalAdvance(push->text()));
         chat.resize(600, 700); // no room for the sessions: the header's menu stands in
         QTRY_VERIFY(!push->isVisible() && menu->isVisible());
+    }
+
+    void theSidebarShowsTheBranchAndWhatIsNotCommitted() {
+        QTemporaryDir dir;
+        const auto git = [&dir](const QStringList &args) {
+            QProcess p;
+            p.setWorkingDirectory(dir.path());
+            p.start("git", args);
+            return p.waitForFinished() && p.exitCode() == 0;
+        };
+        const auto write = [&dir](const QString &name, const QByteArray &text) {
+            QFile file(dir.filePath(name));
+            if (file.open(QIODevice::WriteOnly)) file.write(text);
+        };
+        QVERIFY(git({"init", "-q", "-b", "topic"}));
+        write("a.txt", "one\ntwo\n");
+        QVERIFY(git({"add", "a.txt"}));
+        QVERIFY(git({"-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "first"}));
+        write("a.txt", "one\nTWO\n");
+        write("new.txt", "x\ny\nz"); // never added, and counted all the same
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        chat.receive({{"type", "state"}, {"git", QJsonObject{{"folder", dir.path()}, {"action", ""}}}});
+        auto *branch = chat.findChild<QLabel *>("branch");
+        auto *changes = chat.findChild<QLabel *>("uncommitted");
+        QTRY_VERIFY(changes->isVisible());
+        QVERIFY(branch->text().endsWith("topic"));
+        QVERIFY(changes->text().contains(">+4<") && changes->text().contains(">−1<"));
+        QCOMPARE(changes->toolTip(), QStringLiteral("Not committed: 2 files"));
     }
 
     void aPastedPictureIsNamedInTheText() {

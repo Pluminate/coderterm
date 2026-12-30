@@ -100,6 +100,7 @@ private:
     ChatText *text(const QString &body, bool markdown, const char *name);
     void attach(const QStringList &files);
     void previewImage(const QString &path);
+    void readRepo();
     void showCommands();
     void pick(const QString &what);
     void showOptions();
@@ -169,6 +170,10 @@ private:
     QPushButton *m_pull = nullptr;
     QPushButton *m_commit = nullptr;
     QPushButton *m_push = nullptr;
+    QLabel *m_branch = nullptr, *m_changes = nullptr; // above them
+    QString m_branchName;
+    QTimer *m_repoSoon = nullptr;
+    bool m_readingRepo = false;
     QWidget *m_sidebar = nullptr;
     QLineEdit *m_search = nullptr;
     QListWidget *m_sessions = nullptr;
