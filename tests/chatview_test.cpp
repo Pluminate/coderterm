@@ -305,6 +305,27 @@ private slots:
         QCOMPARE(sent.takeFirst().at(0).toJsonObject().value("id").toString(), QStringLiteral("b"));
     }
 
+    void aQueuedMessageCanBeSentAtOnce() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        QSignalSpy sent(&chat, &ChatView::sent);
+        QJsonObject state{{"type", "state"}, {"sendNow", true}, {"queue", QJsonArray{QJsonObject{{"id", 7}, {"text", "Hi"}}}}};
+        chat.receive(state);
+        const auto button = [&chat](const char *name) -> QToolButton * {
+            for (QToolButton *b : chat.findChildren<QToolButton *>())
+                if (b->accessibleName() == QLatin1String(name)) return b;
+            return nullptr;
+        };
+        QVERIFY(button("sendQueued"));
+        auto *bubble = chat.findChild<QFrame *>(QStringLiteral("queued"));
+        QTRY_VERIFY(bubble->width() > 0 && bubble->width() <= bubble->sizeHint().width()); // as wide as what is in it
+        button("sendQueued")->click();
+        const QJsonObject message = sent.takeFirst().at(0).toJsonObject();
+        QCOMPARE(message.value("type").toString(), QStringLiteral("sendNow"));
+        QCOMPARE(message.value("id").toInt(), 7);
+    }
+
     void historySearchAndCross() {
         ChatView chat(nullptr, true);
         chat.resize(900, 600);

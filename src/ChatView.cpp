@@ -1254,7 +1254,9 @@ void ChatView::showQueue() {
         label->setTextFormat(Qt::PlainText);
         label->setText(label->fontMetrics().elidedText(line, Qt::ElideRight, 480));
         label->setToolTip(full);
-        label->setMinimumWidth(40); // a narrow pane cuts it rather than growing
+        // A narrow pane cuts it rather than growing; a short one takes no more than it needs.
+        label->setMinimumWidth(qMin(40, label->sizeHint().width()));
+        inner->setSpacing(2);
         inner->addWidget(label);
         const auto button = [this, bubble, inner, id](const QString &icon, const char *name, const QString &tip, bool edit) {
             auto *b = new QToolButton(bubble);
@@ -1265,6 +1267,15 @@ void ChatView::showQueue() {
             connect(b, &QToolButton::clicked, this, [this, id, edit] { send({{"type", "unqueue"}, {"id", id}, {"edit", edit}}); });
             inner->addWidget(b);
         };
+        if (m_state.value("sendNow").toBool()) { // an older pluminate-ai cannot
+            auto *now = new QToolButton(bubble);
+            now->setText(QStringLiteral("Send now"));
+            now->setAccessibleName(QStringLiteral("sendQueued"));
+            now->setToolTip(QStringLiteral("Stop the current run and send this"));
+            now->setCursor(Qt::PointingHandCursor);
+            connect(now, &QToolButton::clicked, this, [this, id] { send({{"type", "sendNow"}, {"id", id}}); });
+            inner->addWidget(now);
+        }
         button(QStringLiteral("✎"), "editQueued", QStringLiteral("Edit in the message box"), true);
         button(QStringLiteral("✕"), "dropQueued", QStringLiteral("Remove from the queue"), false);
         layout->addStretch(1);
@@ -1915,6 +1926,7 @@ void ChatView::restyle() {
         "#errorCard { background: @panel; border: 1px solid #dc2626; border-radius: 10px; }"
         "#bubble { background: @bubble; border-radius: 12px; }"
         "#queued { background: @hover; border: 1px solid @edge; border-radius: 12px; }"
+        "#queued QToolButton { padding: 3px 4px; min-width: 14px; }"
         "QToolButton { background: transparent; border: 1px solid transparent; border-radius: 7px; color: @muted; font-size: 13px; padding: 5px 8px; }"
         "QToolButton:hover { background: @hover; color: @text; }"
         "QPushButton#primary { background: #2563eb; color: #ffffff; border: none; border-radius: 7px; padding: 7px 16px; font-weight: 600; }"
