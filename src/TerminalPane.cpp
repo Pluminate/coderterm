@@ -444,6 +444,10 @@ bool TerminalPane::openChat(QLocalSocket *socket) {
     closePreview(); // the chat has its own
     m_chat->setDirectory(currentDirectory());
     m_chat->setPaneWidth(CoreBridge::settings().toObject().value(QStringLiteral("chatPaneWidth")).toInt());
+    m_chat->setSidebarWidth(CoreBridge::settings().toObject().value(QStringLiteral("chatSidebarWidth")).toInt());
+    connect(m_chat, &ChatView::sidebarResized, this, [](int width) {
+        CoreBridge::setSettings(QStringLiteral("{\"chatSidebarWidth\":%1}").arg(width));
+    });
     connect(m_chat, &ChatView::paneResized, this, [](int width) {
         CoreBridge::setSettings(QStringLiteral("{\"chatPaneWidth\":%1}").arg(width));
     });

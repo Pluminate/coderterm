@@ -44,6 +44,7 @@ public:
     void setShell(std::function<QWidget *(const QString &directory, QWidget *parent)> make);
     QWidget *shell() const; // null until its tab has been opened
     void setPaneWidth(int width) { m_paneWidth = width; } // as dragged last time; 0: by the chat's width
+    void setSidebarWidth(int width) { m_sidebarWidth = width; } // likewise for the sessions column
     // Shows a file in the preview, as a click in a message does.
     void openFile(const QString &path, int line, int column);
     void lookUp(const QString &name);
@@ -59,6 +60,7 @@ signals:
     void closed();    // the program has gone
     void commitRequested(const QString &folder);
     void paneResized(int width); // the side pane's edge was dragged
+    void sidebarResized(int width); // and the sessions column's
     void attentionRequested();
     void sent(const QJsonObject &message);
 
@@ -137,6 +139,7 @@ private:
     QStringList m_stepKinds;
     bool m_dark;
     int m_paneWidth = 0;
+    int m_sidebarWidth = 0;
     QString m_fontApplied; // family and size
 
     QToolButton *m_sidebarButton = nullptr;

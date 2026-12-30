@@ -385,6 +385,39 @@ private:
 };
 
 // Enter sends, Shift-Enter adds a line, and it grows with what is typed.
+// The sessions column, whose right edge can be dragged to make it a little wider or narrower.
+class Sidebar : public QWidget {
+public:
+    static constexpr int kMin = 200, kDefault = 220, kMax = 340;
+    std::function<void(int width)> resize;
+    std::function<void()> done;
+
+    explicit Sidebar(QWidget *parent) : QWidget(parent), m_edge(new Edge(this)) {}
+
+protected:
+    void resizeEvent(QResizeEvent *e) override {
+        QWidget::resizeEvent(e);
+        m_edge->setGeometry(width() - 5, 0, 5, height());
+        m_edge->raise();
+    }
+
+private:
+    struct Edge : QWidget {
+        explicit Edge(Sidebar *s) : QWidget(s), side(s) {
+            setObjectName(QStringLiteral("sidebarEdge"));
+            setCursor(Qt::SplitHCursor);
+        }
+        void mouseMoveEvent(QMouseEvent *e) override {
+            if (!(e->buttons() & Qt::LeftButton) || !side->resize) return;
+            side->resize(qRound(e->globalPosition().x()) - side->mapToGlobal(QPoint(0, 0)).x());
+        }
+        void mousePressEvent(QMouseEvent *) override {} // or the drag would not be ours
+        void mouseReleaseEvent(QMouseEvent *) override { if (side->done) side->done(); }
+        Sidebar *side;
+    };
+    QWidget *m_edge;
+};
+
 class ChatInput : public QPlainTextEdit {
 public:
     explicit ChatInput(QWidget *parent = nullptr) : QPlainTextEdit(parent) {
@@ -590,10 +623,16 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     root->setSpacing(0);
 
     // Sessions
-    m_sidebar = new QWidget(this);
+    auto *column = new Sidebar(this);
+    column->resize = [this](int asked) {
+        m_sidebarWidth = qBound(Sidebar::kMin, asked, Sidebar::kMax);
+        layoutForWidth();
+    };
+    column->done = [this] { emit sidebarResized(m_sidebarWidth); };
+    m_sidebar = column;
     m_sidebar->setObjectName(QStringLiteral("sidebar"));
     m_sidebar->setAttribute(Qt::WA_StyledBackground);
-    m_sidebar->setFixedWidth(220);
+    m_sidebar->setFixedWidth(Sidebar::kDefault);
     auto *side = new QVBoxLayout(m_sidebar);
     side->setContentsMargins(10, 10, 10, 10);
     side->setSpacing(8);
@@ -1874,7 +1913,9 @@ void ChatView::layoutForWidth() {
         return;
     }
     // One width whichever tab is shown, the reader's own once they have dragged it.
-    const int sideWidth = m_sidebar->maximumWidth(); // it is fixed
+    // As dragged, though never at the cost of the conversation's room.
+    const int sideWidth = qBound(Sidebar::kMin, width() - 420, m_sidebarWidth ? m_sidebarWidth : int(Sidebar::kDefault));
+    m_sidebar->setFixedWidth(sideWidth);
     int paneWidth = m_paneWidth ? qMax(280, qMin(m_paneWidth, width() - 420)) : qBound(280, width() * 34 / 100, 460);
     bool pane = m_pane->hasContent() && width() >= 640 && m_paneAsked.value_or(m_pane->hasFiles() && width() >= 1000);
     bool sidebar = m_wantSidebar && (m_sidebarAsked ? width() >= 480 : width() >= 720);

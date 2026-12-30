@@ -706,6 +706,29 @@ private slots:
         QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("src/a.txt")); // the path alone, without the counts
     }
 
+    void theSessionsColumnCanBeDraggedALittle() {
+        ChatView chat(nullptr, true);
+        chat.resize(1100, 700);
+        chat.show();
+        auto *column = chat.findChild<QWidget *>(QStringLiteral("sidebar"));
+        QTRY_COMPARE(column->width(), 220);
+        QWidget *edge = column->findChild<QWidget *>(QStringLiteral("sidebarEdge"));
+        QSignalSpy resized(&chat, &ChatView::sidebarResized);
+        const auto drag = [&](int to) {
+            const QPointF global = column->mapToGlobal(QPoint(to, 20));
+            QMouseEvent move(QEvent::MouseMove, edge->mapFromGlobal(global), global, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(edge, &move);
+        };
+        drag(280);
+        QTRY_COMPARE(column->width(), 280);
+        drag(900);
+        QTRY_COMPARE(column->width(), 340); // no further
+        drag(10);
+        QTRY_COMPARE(column->width(), 200);
+        QTest::mouseRelease(edge, Qt::LeftButton);
+        QCOMPARE(resized.count(), 1);
+    }
+
     void aFileInAReplyOpensBesideIt() {
         QTemporaryDir tmp;
         QDir(tmp.path()).mkpath(QStringLiteral("src"));
