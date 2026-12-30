@@ -127,7 +127,7 @@ pub fn restore_command(argv: &[String], pid: u32, claude_dir: &Path) -> Option<S
 pub fn claude_dir() -> PathBuf {
     match std::env::var("CLAUDE_CONFIG_DIR") {
         Ok(d) if !d.is_empty() => PathBuf::from(d),
-        _ => PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".claude"),
+        _ => crate::store::home_dir().join(".claude"),
     }
 }
 

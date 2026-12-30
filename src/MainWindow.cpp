@@ -706,7 +706,7 @@ void MainWindow::openChatTab(const QString &dir, const QString &session) {
     static const QRegularExpression id(QStringLiteral("^s-[0-9a-f]+$"));
     QByteArray command = "pluminate-ai";
     if (id.match(session).hasMatch()) command += " resume " + session.toLatin1();
-    m_activePane->view()->setStartupInput(command + "\n");
+    m_activePane->view()->setStartupInput(command + "\r");  // Enter; PowerShell reads \n as "new line"
 }
 
 void MainWindow::openSettings() {

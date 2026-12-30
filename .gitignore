@@ -6,6 +6,7 @@
 /build/
 core/target/
 .claude/
+.config/
 .idea/
 .roadmap/
 PLAN.md

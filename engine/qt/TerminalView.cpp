@@ -241,7 +241,7 @@ void TerminalView::setStartupInput(const QByteArray &b) {
 void TerminalView::restoreAiSession(const QString &command) {
     m_aiCommand = m_lastTypedCommand = command;
     m_aiRestorePending = true;
-    setStartupInput(command.toUtf8() + '\n');
+    setStartupInput(command.toUtf8() + '\r');
 }
 
 QString TerminalView::aiRestoreCommand(bool refresh) {

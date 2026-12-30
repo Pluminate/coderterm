@@ -136,7 +136,7 @@ int main(int argc, char **argv) {
                 q.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
                 quoted << QLatin1Char('\'') + q + QLatin1Char('\'');
             }
-            w->activePane()->view()->setStartupInput(QStringLiteral("exec ").toUtf8() + quoted.join(QLatin1Char(' ')).toUtf8() + "\n");
+            w->activePane()->view()->setStartupInput(QStringLiteral("exec ").toUtf8() + quoted.join(QLatin1Char(' ')).toUtf8() + "\r");
         }
     }
 

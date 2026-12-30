@@ -2,7 +2,7 @@
 //! Results are JSON like the Electron IPC replies: `{"installed":bool,"opened":bool}`.
 
 use crate::proc::run;
-use crate::store::{cstr, to_c};
+use crate::store::{cstr, home_dir, to_c};
 use serde_json::json;
 use std::ffi::c_char;
 use std::path::{Path, PathBuf};
@@ -17,14 +17,15 @@ fn open_app(app: &str, path: &str) -> bool {
 
 /// Where Pluminate is installed, if it is (see Pluminate's install-local.sh).
 fn find_pluminate() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = home_dir();
     let candidates: Vec<PathBuf> = if cfg!(target_os = "macos") {
         ["Pluminate.app", "Pluminate (Lite).app"].iter()
             .flat_map(|app| [Path::new("/Applications").join(app), home.join("Applications").join(app)])
             .collect()
     } else if cfg!(windows) {
         std::env::var_os("LOCALAPPDATA").into_iter()
-            .map(|d| PathBuf::from(d).join("Pluminate").join("pluminate.exe"))
+            .map(PathBuf::from)
+            .flat_map(|d| [d.join("Programs/Pluminate/pluminate.exe"), d.join("Pluminate/pluminate.exe")])
             .collect()
     } else {
         // PATH first, then the per-user install, which a desktop launcher's PATH may not include.
@@ -51,6 +52,7 @@ fn launch(app: &Path, path: &Path) -> bool {
 
 fn pluminate(path: &str) -> serde_json::Value {
     let Some(app) = find_pluminate() else { return json!({"installed": false, "opened": false}) };
+    // No path only asks whether it is here.
     let opened = Path::new(path).is_dir() && launch(&app, Path::new(path));
     json!({"installed": true, "opened": opened})
 }
