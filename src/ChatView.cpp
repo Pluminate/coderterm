@@ -1,4 +1,5 @@
 #include "ChatView.h"
+#include "DiffCounts.h"
 #include "Busy.h"
 #include "ChatPane.h"
 #include "ComboBox.h"
@@ -757,6 +758,31 @@ static QPixmap microphone(const QByteArray &color, int side) {
         : "<rect x='7.5' y='2.5' width='5' height='9' rx='2.5'/><path d='M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5M7.5 17.5h5'/>";
     return lineIcon(shape, color.isEmpty() ? QByteArray("#ffffff") : color, side);
 }
+
+// A changed file's row: its name, then its counts in their colours.
+class FileToggle : public QPushButton {
+public:
+    FileToggle(const QIcon &icon, const QString &path, int ins, int del, QWidget *parent)
+        : QPushButton(icon, QStringLiteral("%1    +%2 −%3").arg(path).arg(ins).arg(del), parent), m_path(path), m_ins(ins), m_del(del) {}
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QStylePainter painter(this);
+        QStyleOptionButton option;
+        initStyleOption(&option);
+        const QColor text = option.palette.color(QPalette::ButtonText);
+        option.text.clear();
+        option.icon = QIcon();
+        painter.drawControl(QStyle::CE_PushButton, option);
+        const int side = iconSize().width();
+        icon().paint(&painter, QRect(6, (height() - side) / 2, side, side));
+        DiffCounts::paint(painter, rect().adjusted(6 + side + 6, 0, -6, 0), m_path, m_ins, m_del, text);
+    }
+
+private:
+    QString m_path;
+    int m_ins, m_del;
+};
 
 class PullRequestCard : public QPushButton {
 public:
@@ -2033,12 +2059,14 @@ void ChatView::addItem(const QJsonObject &item) {
         card->setObjectName(QStringLiteral("card"));
         auto *layout = new QVBoxLayout(card);
         layout->setSpacing(4);
-        layout->addWidget(label(title, "cardTitle"));
+        auto *heading = label(title, "cardTitle");
+        heading->setTextFormat(Qt::RichText);
+        heading->setText(DiffCounts::coloured(title, m_dark));
+        layout->addWidget(heading);
         for (const QJsonValue &v : item.value("files").toArray()) {
             const QJsonObject file = v.toObject();
             const QString path = file.value("path").toString(), diff = file.value("diff").toString();
-            const QString name = QStringLiteral("%1    +%2 −%3").arg(path).arg(file.value("ins").toInt()).arg(file.value("del").toInt());
-            auto *toggle = new QPushButton(chevronIcon(false), name, card);
+            auto *toggle = new FileToggle(chevronIcon(false), path, file.value("ins").toInt(), file.value("del").toInt(), card);
             toggle->setObjectName(QStringLiteral("file"));
             toggle->setCursor(Qt::PointingHandCursor);
             toggle->setToolTip(path);
@@ -2046,7 +2074,7 @@ void ChatView::addItem(const QJsonObject &item) {
             auto *view = text({}, false, "diff");
             view->setHtml(diffHtml(diff, m_dark));
             view->hide();
-            connect(toggle, &QPushButton::clicked, view, [this, toggle, view, name] {
+            connect(toggle, &QPushButton::clicked, view, [this, toggle, view] {
                 const bool open = view->isHidden();
                 m_follow = false;
                 view->setVisible(open);
@@ -2620,7 +2648,10 @@ void ChatView::restyle() {
         "font-family: Menlo, Consolas, monospace; font-size: 11px; selection-background-color: #2563eb; selection-color: #ffffff; }"
         "QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }"
         "QScrollBar::handle:vertical { background: @edge; border-radius: 3px; min-height: 30px; }"
-        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical, QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { height: 0; background: none; }");
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical, QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { height: 0; background: none; }"
+        "QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }"
+        "QScrollBar::handle:horizontal { background: @edge; border-radius: 3px; min-width: 30px; }"
+        "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal, QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { width: 0; background: none; }");
     const std::pair<const char *, QString> colors[] = {{"@back", back}, {"@panel", panel}, {"@field", field}, {"@edge", edge},
         {"@text", text}, {"@composeEdge", composeEdge}, {"@compose", compose}, {"@muted", muted}, {"@hover", hover}, {"@picked", picked}, {"@bubble", bubble}, {"@accent", accent}};
     for (const auto &[name, color] : colors) sheet.replace(QLatin1String(name), color);

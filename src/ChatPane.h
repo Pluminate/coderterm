@@ -23,6 +23,7 @@
 #include <QTimer>
 #include <QtMath>
 #include <QStyledItemDelegate>
+#include "DiffCounts.h"
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QListWidget>
@@ -188,6 +189,8 @@ public:
         m_files = new QListWidget(changes);
         m_files->setObjectName(QStringLiteral("paneFiles"));
         m_files->setTextElideMode(Qt::ElideMiddle);
+        m_files->setItemDelegate(new FileRow(m_files));
+        m_files->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff); // a long path loses its middle instead
         m_diff = new QTextBrowser(changes);
         m_diff->setObjectName(QStringLiteral("diff"));
         m_diff->setLineWrapMode(QTextEdit::NoWrap);
@@ -386,6 +389,8 @@ public:
                                                      .arg(file.value("ins").toInt()).arg(file.value("del").toInt()), m_files);
                 item->setToolTip(path);
                 item->setData(Qt::UserRole, file.value("diff").toString());
+                item->setData(FileRow::Added, file.value("ins").toInt());
+                item->setData(FileRow::Removed, file.value("del").toInt());
                 if (path == selected) m_files->setCurrentItem(item);
             }
             if (!m_files->currentItem() && m_files->count()) m_files->setCurrentRow(0);
@@ -450,6 +455,29 @@ protected:
     }
 
 private:
+    // A changed file: its path, then its counts in their colours.
+    struct FileRow : QStyledItemDelegate {
+        using QStyledItemDelegate::QStyledItemDelegate;
+        enum { Added = Qt::UserRole + 1, Removed };
+        QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+            return {0, QStyledItemDelegate::sizeHint(option, index).height()}; // as wide as the list
+        }
+        void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+            QStyleOptionViewItem row = option;
+            initStyleOption(&row, index);
+            const QString path = index.data(Qt::ToolTipRole).toString();
+            row.text.clear();
+            QStyle *style = row.widget ? row.widget->style() : QApplication::style();
+            style->drawControl(QStyle::CE_ItemViewItem, &row, painter, row.widget);
+            painter->save();
+            painter->setFont(row.font);
+            const bool picked = row.state & QStyle::State_Selected;
+            DiffCounts::paint(*painter, row.rect.adjusted(6, 0, -6, 0), path, index.data(Added).toInt(), index.data(Removed).toInt(),
+                              row.palette.color(picked ? QPalette::HighlightedText : QPalette::Text));
+            painter->restore();
+        }
+    };
+
     // An open line: all of it, wrapped, as read-only text in the list.
     struct LineText : QStyledItemDelegate {
         using QStyledItemDelegate::QStyledItemDelegate;

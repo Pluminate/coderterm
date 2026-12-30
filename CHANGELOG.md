@@ -57,6 +57,7 @@ All notable changes to this project will be documented in this file.
 - A tidier row under the chat box, which no longer overlaps in a narrow pane.
 - The chat box has no sideways scrollbar any more, and grows further for long messages.
 - **Windows and Linux:** Shift with the mouse wheel scrolls sideways.
+- Added and removed line counts are green and red, on the changes card and in the Changes list.
 - **Voice input**: a microphone beside Send. The words go into the box to check, or Send sends them.
   It needs a `pluminate-ai` that takes voice.
 - **Usages** takes the whole preview, and the same button or Esc closes it.
