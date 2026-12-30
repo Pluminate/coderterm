@@ -9,6 +9,7 @@ class QToolButton;
 class CodeView;
 
 // A read-only look at a place in a file, with the matches of a name above it. It sits beside a terminal or a chat.
+class Title;
 class FilePreview : public QWidget {
     Q_OBJECT
 public:
@@ -42,7 +43,7 @@ private:
     void restyle();
     void updateButtons();
 
-    QLabel *m_title = nullptr;
+    Title *m_title = nullptr;
     QLabel *m_note = nullptr;
     QPushButton *m_usages = nullptr;
     QPushButton *m_ide = nullptr;

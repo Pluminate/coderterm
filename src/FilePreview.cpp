@@ -11,6 +11,7 @@
 #include <QKeyEvent>
 #include <QStyledItemDelegate>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QPainter>
 #include <QPlainTextEdit>
@@ -119,16 +120,23 @@ public:
     }
 };
 
-// A path too long for the bar loses its start: the end says which file it is.
-class Title : public QLabel {
+// The bar's title, as text to select from. A path too long for it shows its end: that says which file it is.
+class Title : public QLineEdit {
 public:
-    using QLabel::QLabel;
+    explicit Title(QWidget *parent) : QLineEdit(parent) {
+        setReadOnly(true);
+        setFrame(false);
+        setFocusPolicy(Qt::ClickFocus);
+    }
+    void show(const QString &text) {
+        setText(text);
+        setCursorPosition(int(text.size()));
+    }
 
 protected:
-    void paintEvent(QPaintEvent *) override {
-        QPainter p(this);
-        p.setPen(palette().color(foregroundRole()));
-        p.drawText(rect(), Qt::AlignVCenter | Qt::AlignLeft, fontMetrics().elidedText(text(), Qt::ElideLeft, width()));
+    void resizeEvent(QResizeEvent *e) override {
+        QLineEdit::resizeEvent(e);
+        if (!hasSelectedText()) setCursorPosition(int(text().size()));
     }
 };
 
@@ -296,7 +304,8 @@ void FilePreview::restyle() {
                   dim = m_dark ? "#8b8f97" : "#6e6e73", line = m_dark ? "#2c2e33" : "#e3e3e6", hover = m_dark ? "#2a2c31" : "#e9e9ec";
     setStyleSheet(QStringLiteral(
         "#filePreview { background: %2; }"
-        "#previewTitle { color: %3; font-weight: 600; background: transparent; }"
+        "#previewTitle { color: %3; font-weight: 600; background: transparent; border: none; padding: 0; "
+        "selection-background-color: #2563eb; selection-color: #ffffff; }"
         "#previewNote { color: %4; background: %1; padding: 8px 10px; }"
         "#previewUsages, #previewIde { color: %3; background: transparent; border: 1px solid %5; border-radius: 6px; padding: 3px 10px; }"
         "#previewClose { color: %4; background: transparent; border: none; border-radius: 6px; padding: 3px 8px; }"
@@ -324,7 +333,7 @@ void FilePreview::listOpen(bool open) {
     message({});
     m_hits->setVisible(open);
     m_code->setVisible(!open && !m_path.isEmpty());
-    m_title->setText(open ? m_listTitle : m_fileTitle);
+    m_title->show(open ? m_listTitle : m_fileTitle);
     updateButtons();
     if (!open) m_code->centerCursor();
 }
@@ -358,7 +367,7 @@ void FilePreview::load(const QString &path, int line, int column) {
     m_column = column;
     const QString repository = CodeSearch::repositoryOf(QFileInfo(path).absolutePath());
     m_fileTitle = !repository.isEmpty() ? QDir(repository).relativeFilePath(path) : path;
-    m_title->setText(m_fileTitle);
+    m_title->show(m_fileTitle);
     m_title->setToolTip(path);
     if (!readable) message(QStringLiteral("That file can't be read."));
     else if (bytes.size() > kMaxBytes) message(QStringLiteral("Too big to preview. Open it in an editor."));
@@ -461,7 +470,7 @@ void FilePreview::showHits(const QList<CodeSearch::Hit> &hits) {
         : QStringLiteral("%1  ·  %2 %3").arg(m_name).arg(hits.size()).arg(hits.size() == 1 ? "match" : "matches");
     m_hits->setVisible(!hits.isEmpty());
     m_code->setVisible(hits.isEmpty() && !m_path.isEmpty());
-    if (!m_name.isEmpty()) m_title->setText(m_listTitle);
+    if (!m_name.isEmpty()) m_title->show(m_listTitle);
     updateButtons();
     emit opened();
 }

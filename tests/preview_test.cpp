@@ -1,3 +1,5 @@
+#include <QLineEdit>
+#include <QClipboard>
 #include <QDir>
 #include <QFile>
 #include <QListWidget>
@@ -43,6 +45,11 @@ private slots:
         preview.lookUp("InputConfig", {m_tmp.filePath("app")});
         QTRY_VERIFY(preview.path().endsWith("app/Config.kt"));
         QCOMPARE(preview.line(), 3);
+        auto *title = preview.findChild<QLineEdit *>("previewTitle"); // text to select and copy
+        QVERIFY(title && title->isReadOnly());
+        title->selectAll();
+        title->copy();
+        QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("app/Config.kt"));
         preview.showUsages();
         auto *hits = preview.findChild<QListWidget *>("previewHits");
         QTRY_COMPARE(hits->count(), 2); // whole words only: InputConfigs is another name

@@ -14,6 +14,7 @@
 #include "ChatView.h"
 #include "FilePreview.h"
 #include "TextFont.h"
+#include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QSplitter>
 #include <QLocalSocket>
@@ -191,9 +192,11 @@ TerminalView *TerminalPane::focusedShell() const {
 }
 
 bool TerminalPane::copyPreview() {
-    auto *text = qobject_cast<QPlainTextEdit *>(QApplication::focusWidget());
-    if (!text || !m_preview || !m_preview->isAncestorOf(text)) return false;
-    text->copy();
+    QWidget *focus = QApplication::focusWidget();
+    if (!focus || !m_preview || !m_preview->isAncestorOf(focus)) return false;
+    if (auto *text = qobject_cast<QPlainTextEdit *>(focus)) text->copy();
+    else if (auto *title = qobject_cast<QLineEdit *>(focus)) title->copy();
+    else return false;
     return true;
 }
 
