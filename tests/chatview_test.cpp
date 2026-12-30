@@ -413,6 +413,18 @@ private slots:
         QVERIFY(!allow->isVisible());
     }
 
+    void aDictatedMessageCarriesAMicrophone() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        chat.receive({{"type", "item"}, {"item", QJsonObject{{"kind", "user"}, {"body", "typed"}}}});
+        QVERIFY(!chat.findChild<QLabel *>(QStringLiteral("spoken")));
+        chat.receive({{"type", "item"}, {"item", QJsonObject{{"kind", "user"}, {"body", "explain the build"}, {"voice", true}}}});
+        auto *spoken = chat.findChild<QLabel *>(QStringLiteral("spoken"));
+        QVERIFY(spoken);
+        QTRY_VERIFY(spoken->isVisible());
+    }
+
     void historySearchAndCross() {
         ChatView chat(nullptr, true);
         chat.resize(900, 600);

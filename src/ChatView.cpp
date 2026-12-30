@@ -104,7 +104,7 @@ public:
     // Your own message's bubble is as wide as its text, measured in the font it is drawn in: only known once
     // the style sheet has reached it, and again when the font changes.
     void hug() {
-        if (objectName() == QLatin1String("user") && parentWidget()) parentWidget()->setMaximumWidth(qMin(620, naturalWidth() + 30));
+        if (objectName() == QLatin1String("user") && parentWidget()) parentWidget()->setMaximumWidth(qMin(620, naturalWidth() + 30 + property("beside").toInt()));
     }
 
 protected:
@@ -1059,6 +1059,22 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     restyle();
 }
 
+// A microphone in the given color, or with none the square that stops a recording.
+static QPixmap microphone(const QByteArray &color, int side) {
+    const QByteArray shape = color.isEmpty()
+        ? "<g stroke='none'><rect x='6' y='6' width='8' height='8' rx='1.5' fill='#ffffff'/></g>"
+        : "<rect x='7.5' y='2.5' width='5' height='9' rx='2.5'/><path d='M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5M7.5 17.5h5'/>";
+    QSvgRenderer renderer(QByteArray("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='")
+                          + (color.isEmpty() ? QByteArray("#ffffff") : color) + "' stroke-width='1.6' stroke-linecap='round'>" + shape + "</svg>");
+    QPixmap pixmap(side * 3, side * 3);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    renderer.render(&painter);
+    painter.end();
+    pixmap.setDevicePixelRatio(3);
+    return pixmap;
+}
+
 void ChatView::send(const QJsonObject &message) {
     if (m_socket && m_socket->state() == QLocalSocket::ConnectedState)
         m_socket->write(QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n');
@@ -1112,17 +1128,7 @@ void ChatView::showVoice(const QJsonObject &voice) {
 
 void ChatView::voiceButton() {
     const bool recording = m_voice == "recording";
-    const QByteArray shape = recording
-        ? "<rect x='6' y='6' width='8' height='8' rx='1.5' fill='#ffffff'/>"
-        : "<rect x='7.5' y='2.5' width='5' height='9' rx='2.5'/><path d='M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5M7.5 17.5h5'/>";
-    QSvgRenderer renderer(QByteArray("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='#8b919c' "
-                                     "stroke-width='1.6' stroke-linecap='round'>") + (recording ? "<g stroke='none'>" + shape + "</g>" : shape) + "</svg>");
-    QPixmap pixmap(54, 54);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    renderer.render(&painter);
-    painter.end();
-    m_mic->setIcon(QIcon(pixmap));
+    m_mic->setIcon(QIcon(recording ? microphone(QByteArray(), 18) : microphone(QByteArrayLiteral("#8b919c"), 18)));
     m_mic->setEnabled(m_voice == "idle" || recording);
     m_mic->setProperty("recording", recording);
     m_mic->style()->unpolish(m_mic); // the style sheet looks at the property
@@ -1690,10 +1696,18 @@ void ChatView::addItem(const QJsonObject &item) {
         layout->setContentsMargins(0, 6, 0, 2);
         auto *bubble = new QFrame(row);
         bubble->setObjectName(QStringLiteral("bubble"));
-        auto *inner = new QVBoxLayout(bubble);
+        auto *inner = new QHBoxLayout(bubble);
         inner->setContentsMargins(12, 8, 12, 8);
         ChatText *view = text(body, false, "user");
-        inner->addWidget(view);
+        if (item.value("voice").toBool()) { // you spoke it: its words may not be quite yours
+            auto *spoken = new QLabel(bubble);
+            spoken->setObjectName(QStringLiteral("spoken"));
+            spoken->setPixmap(microphone(QByteArrayLiteral("#dbe4f5"), 16));
+            spoken->setToolTip(QStringLiteral("Dictated"));
+            inner->addWidget(spoken, 0, Qt::AlignTop);
+            view->setProperty("beside", 16 + inner->spacing());
+        }
+        inner->addWidget(view, 1);
         bubble->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         layout->addStretch(1);
         layout->addWidget(bubble, 4);
