@@ -2136,7 +2136,9 @@ void ChatView::restyle() {
     const QString back = d ? "#0b0c0e" : "#ffffff", panel = d ? "#131417" : "#f6f7f9", field = d ? "#17181b" : "#ffffff",
                   edge = d ? "#2a2d34" : "#e2e8f0", text = d ? "#e5e7eb" : "#111827", muted = d ? "#8b919c" : "#64748b",
                   hover = d ? "#22242a" : "#e9edf2", picked = d ? "#25324d" : "#dbeafe", bubble = d ? "#2c4a86" : "#cfe0ff",
-                  accent = d ? "#38bdf8" : "#0284c7";
+                  accent = d ? "#38bdf8" : "#0284c7",
+                  // The box you type in stands clear of the page behind it.
+                  compose = d ? "#24262e" : "#f3f5f8", composeEdge = d ? "#4a5060" : "#c3ccd9";
     QString sheet = QStringLiteral(
         "#chat, #page { background: @back; }"
         "QLabel { color: @text; font-size: 13px; background: transparent; }"
@@ -2162,7 +2164,7 @@ void ChatView::restyle() {
         "QListWidget::item:hover { background: @hover; }"
         "QListWidget::item:selected { background: @picked; color: @text; }"
         "QListWidget#commands { background: @field; border: 1px solid @edge; border-radius: 9px; padding: 4px; }"
-        "#composer { background: @field; border: 1px solid @edge; border-radius: 12px; }"
+        "#composer { background: @compose; border: 1px solid @composeEdge; border-radius: 12px; }"
         "QPlainTextEdit { background: transparent; border: none; color: @text; font-size: 14px; selection-background-color: #2563eb; }"
         "#scrim { background: rgba(0, 0, 0, 110); }"
         "#confirm { background: @panel; border: 1px solid @edge; border-radius: 12px; }"
@@ -2213,7 +2215,7 @@ void ChatView::restyle() {
         "QScrollBar::handle:vertical { background: @edge; border-radius: 3px; min-height: 30px; }"
         "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical, QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { height: 0; background: none; }");
     const std::pair<const char *, QString> colors[] = {{"@back", back}, {"@panel", panel}, {"@field", field}, {"@edge", edge},
-        {"@text", text}, {"@muted", muted}, {"@hover", hover}, {"@picked", picked}, {"@bubble", bubble}, {"@accent", accent}};
+        {"@text", text}, {"@composeEdge", composeEdge}, {"@compose", compose}, {"@muted", muted}, {"@hover", hover}, {"@picked", picked}, {"@bubble", bubble}, {"@accent", accent}};
     for (const auto &[name, color] : colors) sheet.replace(QLatin1String(name), color);
     setStyleSheet(TextFont::apply(sheet));
     m_fontApplied = TextFont::chosenFamily + QString::number(TextFont::chosenSize);

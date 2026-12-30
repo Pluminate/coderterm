@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file.
 ---
 
 ## [Unreleased]
+### Changed
+- pluminate-ai chat: the box you type in stands out more from the background, above all in dark mode.
 ### Added
 - pluminate-ai chat: the agent is told when a message was dictated, so it reads misheard words as such (needs an up-to-date pluminate-ai).
 - Without Oh My Zsh: as you type, the rest of an earlier command is offered in gray, and → or End takes it.
