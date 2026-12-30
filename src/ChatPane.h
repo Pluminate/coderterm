@@ -59,14 +59,15 @@ public:
         auto *item = new QListWidgetItem(QIcon(tile(path)), name, this);
         item->setData(Qt::UserRole, path);
         item->setData(Qt::UserRole + 1, by);
-        item->setToolTip(path);
+        item->setToolTip((by == QLatin1String("you") ? QStringLiteral("You sent") : QStringLiteral("From %1").arg(by))
+                         + QLatin1Char('\n') + path);
     }
 
     // The download button, in the corner of an item's picture.
     QRect downloadButton(const QListWidgetItem *item) const {
         const QRect cell = visualItemRect(item);
         const int left = cell.x() + (cell.width() - iconSize().width()) / 2;
-        return QRect(left + iconSize().width() - 30, cell.y() + 6, 24, 24);
+        return QRect(left + iconSize().width() - 30, cell.y() + iconSize().height() - 26, 24, 24);
     }
 
     // A copy under the same name, never over a file that is there already.
@@ -135,22 +136,19 @@ private:
             QStyledItemDelegate::paint(painter, option, index);
             const QString by = index.data(Qt::UserRole + 1).toString();
             const bool sent = by == QLatin1String("you");
-            const QString words = sent ? QStringLiteral("↑ You sent") : QStringLiteral("↓ From %1").arg(by);
             const QRect button = grid->downloadButton(grid->itemFromIndex(index));
+            // Which way it went, as an arrow alone: up and blue from you, down and green to you.
+            const QRect way(button.right() + 6 - grid->iconSize().width() + 6, button.bottom() + 4 - grid->iconSize().height() + 6, 18, 18);
             painter->save();
             painter->setRenderHint(QPainter::Antialiasing);
-            QFont font = option.font;
-            font.setPixelSize(10);
-            font.setBold(true);
-            painter->setFont(font);
-            const int left = button.right() + 6 - grid->iconSize().width() + 6;
-            const int wide = std::min(painter->fontMetrics().horizontalAdvance(words) + 12, button.left() - left - 4);
-            const QRectF chip(left, button.top() + 3, wide, 18);
             painter->setPen(Qt::NoPen);
             painter->setBrush(sent ? QColor(37, 99, 235) : QColor(21, 128, 61));
-            painter->drawRoundedRect(chip, 5, 5);
-            painter->setPen(Qt::white);
-            painter->drawText(chip, Qt::AlignCenter, painter->fontMetrics().elidedText(words, Qt::ElideRight, wide - 8));
+            painter->drawEllipse(way);
+            painter->setPen(QPen(Qt::white, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            const QPointF at = QRectF(way).center();
+            const qreal tip = sent ? -4.5 : 4.5;
+            painter->drawLine(at + QPointF(0, -tip), at + QPointF(0, tip));
+            painter->drawPolyline(QPolygonF{at + QPointF(-3.5, tip * 0.25), at + QPointF(0, tip), at + QPointF(3.5, tip * 0.25)});
             painter->setPen(Qt::NoPen);
             painter->setBrush(QColor(0, 0, 0, 170));
             painter->drawEllipse(button);
