@@ -2,6 +2,7 @@
 #include "ChatPane.h"
 #include "ComboBox.h"
 
+#include <QtMath>
 #include <QRegularExpressionValidator>
 #include <QGridLayout>
 #include <QShortcut>
@@ -872,7 +873,11 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_askDetail = new QTextEdit(m_ask);
     m_askDetail->setObjectName(QStringLiteral("askDetail"));
     m_askDetail->setReadOnly(true);
-    m_askDetail->setMaximumHeight(120); // it scrolls: all of it can be read before saying yes
+    // As tall as the command, then it scrolls: all of it can be read before saying yes.
+    connect(m_askDetail->document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged, this,
+            [this](const QSizeF &size) {
+        m_askDetail->setFixedHeight(qMin(120, qCeil(size.height()) + m_askDetail->height() - m_askDetail->viewport()->height()));
+    });
     asking->addWidget(m_askDetail);
     auto *ask = new QHBoxLayout();
     ask->addStretch(1);

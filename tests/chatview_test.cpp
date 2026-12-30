@@ -398,6 +398,7 @@ private slots:
         auto *detail = chat.findChild<QTextEdit *>(QStringLiteral("askDetail"));
         QVERIFY(detail && detail->isVisible());
         QCOMPARE(detail->toPlainText(), QStringLiteral("git push"));
+        QTRY_VERIFY(detail->height() < 60); // one line, no empty box under it
         QPushButton *allow = nullptr;
         for (QPushButton *b : chat.findChildren<QPushButton *>())
             if (b->text() == QLatin1String("Allow")) allow = b;
