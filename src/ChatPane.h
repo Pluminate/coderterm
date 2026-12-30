@@ -65,6 +65,11 @@ public:
         m_diff->setLineWrapMode(QTextEdit::NoWrap);
         changes->setStretchFactor(1, 3);
         QObject::connect(m_files, &QListWidget::currentItemChanged, this, [this] { showDiff(); });
+        // A file's path is copied from its row: right-click, or Cmd+C (Ctrl+C).
+        m_files->setContextMenuPolicy(Qt::ActionsContextMenu);
+        auto *copyPath = new QAction(QStringLiteral("Copy"), m_files);
+        QObject::connect(copyPath, &QAction::triggered, this, [this] { copyFile(m_files); });
+        m_files->addAction(copyPath);
 
         m_media = new QListWidget();
         m_media->setObjectName(QStringLiteral("paneMedia"));
@@ -173,6 +178,12 @@ public:
             return openFile(path);
         }
         if (m_activity->indexFromItem(item) != m_lines->open) expand(item);
+    }
+    // Copies the path of the changed file picked, when `focus` is that list.
+    bool copyFile(const QWidget *focus) const {
+        if (focus != m_files) return false;
+        if (const QListWidgetItem *item = m_files->currentItem()) QGuiApplication::clipboard()->setText(item->toolTip());
+        return true;
     }
     void selectTrace() { m_activity->selectAll(); }
     void copyTrace() const { // the selected lines, whole even where the list cuts them short

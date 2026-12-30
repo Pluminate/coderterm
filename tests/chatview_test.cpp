@@ -694,6 +694,18 @@ private slots:
         QTRY_COMPARE(asked().size(), 101);
     }
 
+    void aChangedFilesPathCanBeCopied() {
+        ChatView chat(nullptr, true);
+        chat.resize(1200, 700);
+        chat.show();
+        chat.receive({{"type", "side"}, {"changes", QJsonArray{QJsonObject{{"path", "src/a.txt"}, {"ins", 1}, {"diff", "@@\n+hi"}}}}});
+        auto *files = chat.findChild<QListWidget *>(QStringLiteral("paneFiles"));
+        QVERIFY(files && files->currentItem());
+        QApplication::clipboard()->clear();
+        files->actions().first()->trigger();
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("src/a.txt")); // the path alone, without the counts
+    }
+
     void aFileInAReplyOpensBesideIt() {
         QTemporaryDir tmp;
         QDir(tmp.path()).mkpath(QStringLiteral("src"));

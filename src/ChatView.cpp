@@ -1735,6 +1735,7 @@ void ChatView::focusInput() { m_input->setFocus(); }
 void ChatView::copy() {
     QWidget *focus = QApplication::focusWidget();
     if (focus == m_pane->trace()) return m_pane->copyTrace();
+    if (m_pane->copyFile(focus)) return;
     if (auto *edit = qobject_cast<QPlainTextEdit *>(focus)) edit->copy();
     else if (auto *line = qobject_cast<QLineEdit *>(focus)) line->copy(); // the search box, or a preview's title
     else if (auto *view = qobject_cast<QTextEdit *>(focus)) view->copy();

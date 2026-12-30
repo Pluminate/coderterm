@@ -28,7 +28,7 @@ All notable changes to this project will be documented in this file.
 - A long session opens on its newest messages, much sooner; **Show earlier messages** draws the rest.
 - **Activity** entries expand and collapse on a click, with an arrow to the message. **Trace** rows
   are tagged by what was done, newest first, with a button to turn the order round.
-- The preview's file name can be selected and copied.
+- The preview's file name can be selected and copied, and so can a changed file's path.
 - **Usages** takes the whole preview, and the same button or Esc closes it.
 - A very large paste is attached as a text file, and very long messages are shortened on screen, so
   neither freezes the window.
