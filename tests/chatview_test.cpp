@@ -4,6 +4,7 @@
 #include "ChatPane.h"
 #include "ChatView.h"
 #include "CheckStyle.h"
+#include "ShiftWheel.h"
 #include "FilePreview.h"
 #include "TextFont.h"
 #include <QDesktopServices>
@@ -1008,6 +1009,33 @@ private slots:
         QVERIFY(!refresh->isEnabled());
         chat.receive({{"type", "state"}, {"pr", pr}});
         QVERIFY(refresh->isEnabled());
+    }
+
+    void theChatBoxGrowsAndNeverScrollsSideways() {
+        ChatView chat(nullptr, true);
+        chat.resize(400, 700);
+        chat.show();
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        const int one = input->height();
+        input->setPlainText(QString(300, QLatin1Char('x')) + QString(200, QLatin1Char(' ')));
+        QCoreApplication::processEvents();
+        QVERIFY(input->height() > 4 * one);
+        QVERIFY(!input->horizontalScrollBar()->isVisible());
+        QCOMPARE(input->horizontalScrollBar()->value(), 0);
+    }
+
+    void shiftAndTheWheelScrollSideways() {
+        QPlainTextEdit edit;
+        edit.setLineWrapMode(QPlainTextEdit::NoWrap);
+        edit.setPlainText(QString(500, QLatin1Char('x')));
+        edit.resize(200, 100);
+        edit.show();
+        QCoreApplication::processEvents();
+        ShiftWheel filter;
+        edit.viewport()->installEventFilter(&filter);
+        QWheelEvent wheel({10, 10}, {10, 10}, {}, {0, -120}, Qt::NoButton, Qt::ShiftModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(edit.viewport(), &wheel);
+        QVERIFY(edit.horizontalScrollBar()->value() > 0);
     }
 
     void anUncheckedBoxIsEmpty() {

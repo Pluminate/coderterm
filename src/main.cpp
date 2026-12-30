@@ -1,4 +1,5 @@
 #include "CheckStyle.h"
+#include "ShiftWheel.h"
 #include "PluminateLink.h"
 #include <QFont>
 #include <QApplication>
@@ -63,6 +64,9 @@ int main(int argc, char **argv) {
     QApplication app(argc, argv);
 #ifdef Q_OS_WIN
     app.setStyle(new CheckStyle(QStringLiteral("Fusion")));
+#endif
+#ifndef Q_OS_MACOS
+    app.installEventFilter(new ShiftWheel(&app));
 #endif
     qunsetenv("PLUMTERM_NO_AI"); // started from a chat's shell, this is a new terminal of its own
 #ifdef Q_OS_WIN

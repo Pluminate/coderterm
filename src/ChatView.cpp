@@ -462,6 +462,9 @@ public:
         setTabChangesFocus(true);
         setAcceptDrops(true);
         document()->setDocumentMargin(2);
+        // The text wraps, so there is nothing to the side: not even for a run of spaces, which Qt lets hang.
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        connect(horizontalScrollBar(), &QScrollBar::valueChanged, this, [this] { horizontalScrollBar()->setValue(0); });
         new ImageTagColors(document());
         viewport()->setMouseTracking(true);
         connect(this, &QPlainTextEdit::textChanged, this, [this] { fit(); });
@@ -472,12 +475,17 @@ public:
     std::function<void(const QStringList &)> onFiles;
     std::function<void(int)> onImage; // a tag was clicked: its number
 
+    // As tall as what is in it, up to twelve lines, with a little air once there is more than one.
     void fit() {
+        qreal text = 0;
         int lines = 0;
-        for (QTextBlock block = document()->begin(); block.isValid(); block = block.next())
+        for (QTextBlock block = document()->begin(); block.isValid(); block = block.next()) {
+            text += blockBoundingRect(block).height(); // lays the block out
             lines += qMax(1, block.layout()->lineCount());
+        }
         const int line = fontMetrics().lineSpacing();
-        setFixedHeight(qBound(1, lines, 8) * line + 10);
+        const int high = qMax(line, qCeil(text)) + 10 + (lines > 1 ? 8 : 0);
+        setFixedHeight(qMin(high, 12 * line + 18));
     }
 
 protected:
