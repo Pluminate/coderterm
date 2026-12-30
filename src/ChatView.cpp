@@ -567,6 +567,13 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_pane = new ChatPane([this](const QString &diff) { return diffHtml(diff, m_dark); }, this);
     m_pane->hide();
     root->addWidget(m_pane);
+    m_pane->resize = [this](int asked) {
+        m_paneWidth = qMax(280, qMin(asked, width() - 420)); // the conversation keeps its room
+        layoutForWidth();
+    };
+    m_pane->done = [this] {
+        if (m_paneWidth) emit paneResized(m_paneWidth);
+    };
     m_talkTimer.setSingleShot(true);
     m_talkTimer.setInterval(0);
     connect(&m_talkTimer, &QTimer::timeout, this, &ChatView::showConversation);
@@ -1521,6 +1528,7 @@ void ChatView::focusInput() { m_input->setFocus(); }
 
 void ChatView::copy() {
     QWidget *focus = QApplication::focusWidget();
+    if (focus == m_pane->trace()) return m_pane->copyTrace();
     if (auto *edit = qobject_cast<QPlainTextEdit *>(focus)) edit->copy();
     else if (focus == m_search) m_search->copy();
     else if (auto *view = qobject_cast<QTextEdit *>(focus)) view->copy();
@@ -1535,6 +1543,7 @@ void ChatView::paste() {
 
 void ChatView::selectAll() {
     QWidget *focus = QApplication::focusWidget();
+    if (focus == m_pane->trace()) return m_pane->selectTrace();
     if (auto *view = qobject_cast<QTextEdit *>(focus)) view->selectAll();
     else if (focus == m_search) m_search->selectAll();
     else m_input->selectAll();
@@ -1641,10 +1650,13 @@ void ChatView::layoutForWidth() {
         m_pane->setVisible(true);
         return;
     }
-    const int paneWidth = file || m_pane->shellShown() ? qBound(300, width() * 46 / 100, 680) : qBound(280, width() * 34 / 100, 460),
-              sideWidth = m_sidebar->maximumWidth(); // it is fixed
+    // One width whichever tab is shown, the reader's own once they have dragged it.
+    const int sideWidth = m_sidebar->maximumWidth(); // it is fixed
+    int paneWidth = m_paneWidth ? qMax(280, qMin(m_paneWidth, width() - 420)) : qBound(280, width() * 34 / 100, 460);
     bool pane = m_pane->hasContent() && width() >= 640 && m_paneAsked.value_or(m_pane->hasFiles() && width() >= 1000);
     bool sidebar = m_wantSidebar && (m_sidebarAsked ? width() >= 480 : width() >= 720);
+    // A dragged pane gives way to the sessions before either is hidden.
+    if (pane && sidebar && m_paneWidth && width() - sideWidth - 420 >= 280) paneWidth = qMin(paneWidth, width() - sideWidth - 420);
     // The conversation keeps 420px; of the two side columns, one opened by hand wins.
     if (pane && sidebar && width() - paneWidth - sideWidth < 420) (m_sidebarAsked ? pane : sidebar) = false;
     m_pane->setFixedWidth(paneWidth);
@@ -1722,7 +1734,7 @@ void ChatView::restyle() {
         "#pane QTabBar::tab { background: transparent; color: @muted; padding: 5px 9px; border: none; border-bottom: 2px solid transparent; font-size: 12px; }"
         "#pane QTabBar::tab:selected { color: @text; border-bottom-color: @accent; }"
         "#pane QListWidget { font-size: 12px; }"
-        "QTextEdit#paneTrace { background: transparent; color: @text; font-family: Menlo, Consolas, monospace; font-size: 11px; selection-background-color: #2563eb; selection-color: #ffffff; }"
+        "#pane QListWidget#paneTrace { font-family: Menlo, Consolas, monospace; font-size: 11px; }"
         "#pane QListWidget::item { padding: 4px 6px; }"
         "#turns { background: transparent; }"
         "#paneActivity { background: transparent; }"

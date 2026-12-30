@@ -440,6 +440,10 @@ bool TerminalPane::openChat(QLocalSocket *socket) {
     m_chat = new ChatView(socket, m_dark, this);
     closePreview(); // the chat has its own
     m_chat->setDirectory(currentDirectory());
+    m_chat->setPaneWidth(CoreBridge::settings().toObject().value(QStringLiteral("chatPaneWidth")).toInt());
+    connect(m_chat, &ChatView::paneResized, this, [](int width) {
+        CoreBridge::setSettings(QStringLiteral("{\"chatPaneWidth\":%1}").arg(width));
+    });
     m_chat->setShell([this](const QString &directory, QWidget *parent) { return makeShell(directory, parent); });
     static_cast<QVBoxLayout *>(layout())->addWidget(m_chat, 1);
     m_split->hide();

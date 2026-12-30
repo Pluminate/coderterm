@@ -41,6 +41,7 @@ public:
     // Gives the side pane a Terminal tab: `make` returns a shell started in `directory`.
     void setShell(std::function<QWidget *(const QString &directory, QWidget *parent)> make);
     QWidget *shell() const; // null until its tab has been opened
+    void setPaneWidth(int width) { m_paneWidth = width; } // as dragged last time; 0: by the chat's width
     // Shows a file in the preview, as a click in a message does.
     void openFile(const QString &path, int line, int column);
     void lookUp(const QString &name);
@@ -55,6 +56,7 @@ signals:
     void activated(); // the user is working in here
     void closed();    // the program has gone
     void commitRequested(const QString &folder);
+    void paneResized(int width); // the side pane's edge was dragged
     void attentionRequested();
     void sent(const QJsonObject &message);
 
@@ -126,6 +128,7 @@ private:
     QHash<QString, int> m_stepCounts;
     QStringList m_stepKinds;
     bool m_dark;
+    int m_paneWidth = 0;
     QString m_fontApplied; // family and size
 
     QToolButton *m_sidebarButton = nullptr;

@@ -6,6 +6,7 @@
 #include "TextFont.h"
 #include <QDesktopServices>
 #include <QDir>
+#include <QMouseEvent>
 #include <QTabWidget>
 #include <QFile>
 #include <QTemporaryDir>
@@ -371,15 +372,42 @@ private slots:
         chat.resize(1100, 700);
         chat.show();
         chat.receive({{"type", "side"}, {"activity", QJsonArray{"Run ls", "Read a.txt"}}});
-        auto *trace = chat.findChild<QTextEdit *>(QStringLiteral("paneTrace"));
+        auto *trace = chat.findChild<QListWidget *>(QStringLiteral("paneTrace"));
         QVERIFY(trace);
-        QTextCursor cursor = trace->document()->find(QStringLiteral("Run ls"));
-        trace->setTextCursor(cursor);
+        trace->item(0)->setSelected(true);
         chat.receive({{"type", "side"}, {"activity", QJsonArray{"Run ls", "Read a.txt", "Run pwd"}}});
-        QCOMPARE(trace->textCursor().selectedText(), QStringLiteral("Run ls")); // still selected
-        trace->copy();
-        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("Run ls"));
-        QCOMPARE(trace->toPlainText(), QStringLiteral("Run ls\nRead a.txt\nRun pwd"));
+        QVERIFY(trace->item(0)->isSelected()); // still selected
+        trace->item(2)->setSelected(true);
+        trace->actions().first()->trigger();
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("Run ls\nRun pwd"));
+    }
+
+    void thePaneKeepsOneWidthAndCanBeDragged() {
+        ChatView chat(nullptr, true);
+        chat.setShell([](const QString &, QWidget *parent) { return new QWidget(parent); });
+        chat.resize(1300, 700);
+        chat.show();
+        chat.receive({{"type", "side"}, {"activity", QJsonArray{"Run ls"}}});
+        for (QToolButton *button : chat.findChildren<QToolButton *>())
+            if (button->accessibleName() == "pane") button->click();
+        auto *pane = chat.findChild<QWidget *>(QStringLiteral("pane"));
+        auto *tabs = chat.findChild<QTabWidget *>();
+        QTRY_VERIFY(pane->isVisible() && pane->width() >= 280);
+        const int before = pane->width();
+        tabs->setCurrentWidget(chat.findChild<QWidget *>(QStringLiteral("paneTerminal")));
+        QTest::qWait(50);
+        QCOMPARE(pane->width(), before);
+        QSignalSpy resized(&chat, &ChatView::paneResized);
+        QWidget *edge = nullptr;
+        for (QWidget *child : pane->findChildren<QWidget *>(Qt::FindDirectChildrenOnly))
+            if (child->cursor().shape() == Qt::SplitHCursor) edge = child;
+        QVERIFY(edge);
+        const QPointF to(-100, 20); // 100px to the left of the edge
+        QMouseEvent move(QEvent::MouseMove, to, edge->mapToGlobal(to), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(edge, &move);
+        QTRY_VERIFY(pane->width() > before + 80);
+        QTest::mouseRelease(edge, Qt::LeftButton);
+        QCOMPARE(resized.count(), 1);
     }
 
     void theTerminalTabStartsItsShellWhenFirstOpened() {

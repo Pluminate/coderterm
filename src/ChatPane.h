@@ -1,5 +1,9 @@
 #pragma once
+#include <QAction>
+#include <QClipboard>
 #include <QDesktopServices>
+#include <QGuiApplication>
+#include <QMouseEvent>
 #include <QFileInfo>
 #include <QImageReader>
 #include <QJsonArray>
@@ -10,7 +14,6 @@
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTextBrowser>
-#include <QTextEdit>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <functional>
@@ -32,6 +35,7 @@ public:
         m_tabs = new QTabWidget(this);
         m_tabs->setDocumentMode(true);
         layout->addWidget(m_tabs);
+        m_edge = new Edge(this);
         m_tabs->tabBar()->setElideMode(Qt::ElideNone);
         m_tabs->tabBar()->setExpanding(false);
         m_tabs->tabBar()->setDrawBase(false);
@@ -59,13 +63,16 @@ public:
 
         m_talk = new ChatActivity();
 
-        // Text rather than a list, so that any part of it can be selected and copied.
-        m_activity = new QTextEdit();
+        // One line per step. Click, drag or Shift+click to select; Cmd+C or the menu copies.
+        m_activity = new QListWidget();
         m_activity->setObjectName(QStringLiteral("paneTrace"));
-        m_activity->setReadOnly(true);
-        m_activity->setAcceptRichText(false);
-        m_activity->setFrameShape(QFrame::NoFrame);
-        m_activity->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        m_activity->setTextElideMode(Qt::ElideRight);
+        m_activity->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        m_activity->setSelectionMode(QAbstractItemView::ExtendedSelection);
+        m_activity->setContextMenuPolicy(Qt::ActionsContextMenu);
+        auto *copyAction = new QAction(QStringLiteral("Copy"), m_activity);
+        QObject::connect(copyAction, &QAction::triggered, this, [this] { copyTrace(); });
+        m_activity->addAction(copyAction);
 
         m_tabs->addTab(changes, QStringLiteral("Changes"));
         m_tabs->addTab(m_media, QStringLiteral("Media"));
@@ -73,6 +80,19 @@ public:
         m_tabs->addTab(m_activity, QStringLiteral("Trace"));
         QObject::connect(m_tabs, &QTabWidget::currentChanged, this, [this] { startTerminal(); });
     }
+
+    QListWidget *trace() const { return m_activity; }
+    void selectTrace() { m_activity->selectAll(); }
+    void copyTrace() const { // the selected lines, whole even where the list cuts them short
+        QStringList lines;
+        for (int i = 0; i < m_activity->count(); ++i)
+            if (m_activity->item(i)->isSelected()) lines << m_activity->item(i)->toolTip();
+        if (!lines.isEmpty()) QGuiApplication::clipboard()->setText(lines.join(QLatin1Char('\n')));
+    }
+
+    // The pane's left edge can be dragged: `resize` gets the width asked for, `done` says the drag ended.
+    std::function<void(int width)> resize;
+    std::function<void()> done;
 
     bool hasFiles() const { return m_files->count() + m_media->count() > 0; }
     bool hasContent() const { return m_preview || m_shellHost || hasSide() || m_talk->count() > 0; }
@@ -164,18 +184,16 @@ public:
             const int scrolled = bar->value();
             const bool following = scrolled >= bar->maximum();
             if (!grew) m_activity->clear();
-            for (qsizetype i = from; i < activity.size(); ++i) m_activity->append(activity[i].toString().simplified());
-            bar->setValue(following ? bar->maximum() : scrolled);
+            for (qsizetype i = from; i < activity.size(); ++i) {
+                auto *item = new QListWidgetItem(activity[i].toString().simplified(), m_activity);
+                item->setToolTip(activity[i].toString());
+            }
+            if (following) m_activity->scrollToBottom();
+            else bar->setValue(scrolled);
         }
 
-        const int counts[] = {m_files->count(), m_media->count(), int(m_activityData.size())};
-        const char *names[] = {"Changes", "Media", "Trace"};
-        const int tab[] = {0, 1, 3};
-        for (int i = 0; i < 3; ++i)
-            // No "(0)": six tabs have little room as it is.
-            m_tabs->setTabText(tab[i], counts[i] ? QStringLiteral("%1 (%2)").arg(QLatin1String(names[i])).arg(counts[i])
-                                                 : QString::fromLatin1(names[i]));
-        // The first thing there is to see comes up by itself.
+        const int counts[] = {m_files->count(), m_media->count(), int(m_activity->count())};
+        const int tab[] = {0, 1, 3}; // Changes, Media, Trace
         // Not from under someone reading a file or the conversation.
         const bool reading = m_tabs->currentWidget() == m_talk || shellShown() || (m_preview && m_tabs->currentWidget() == m_preview);
         for (int i = 0; wasEmpty && !reading && i < 3; ++i) {
@@ -191,7 +209,26 @@ public:
         m_diff->setHtml(html);
     }
 
+protected:
+    void resizeEvent(QResizeEvent *e) override {
+        QWidget::resizeEvent(e);
+        m_edge->setGeometry(0, 0, 6, height());
+        m_edge->raise();
+    }
+
 private:
+    struct Edge : QWidget {
+        explicit Edge(ChatPane *p) : QWidget(p), pane(p) { setCursor(Qt::SplitHCursor); }
+        void mouseMoveEvent(QMouseEvent *e) override {
+            if (!(e->buttons() & Qt::LeftButton) || !pane->resize) return;
+            const int right = pane->mapToGlobal(QPoint(pane->width(), 0)).x();
+            pane->resize(right - qRound(e->globalPosition().x()));
+        }
+        void mousePressEvent(QMouseEvent *) override {} // or the drag would not be ours
+        void mouseReleaseEvent(QMouseEvent *) override { if (pane->done) pane->done(); }
+        ChatPane *pane;
+    };
+
     bool hasSide() const { return m_files->count() + m_media->count() + m_activityData.size() > 0; }
 
     ChatActivity *m_talk = nullptr; // what was asked and answered
@@ -204,6 +241,7 @@ private:
     QWidget *m_preview = nullptr; // the File tab, while it is open
     QTabWidget *m_tabs = nullptr;
     QListWidget *m_files = nullptr, *m_media = nullptr;
-    QTextEdit *m_activity = nullptr;
+    QListWidget *m_activity = nullptr;
+    QWidget *m_edge = nullptr;
     QTextBrowser *m_diff = nullptr;
 };
