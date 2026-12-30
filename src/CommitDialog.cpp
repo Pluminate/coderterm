@@ -85,7 +85,7 @@ CommitDialog::CommitDialog(const QString &cwd, QWidget *parent)
 
     optRow->addStretch();
 
-    m_commitBtn = new QPushButton(QStringLiteral("Commit & Push"), this);
+    m_commitBtn = new QPushButton(QStringLiteral("Commit && Push"), this);
     m_commitBtn->setObjectName(QStringLiteral("commitBtn"));
     connect(m_commitBtn, &QPushButton::clicked, this, &CommitDialog::doCommit);
     optRow->addWidget(m_commitBtn);
@@ -101,7 +101,7 @@ CommitDialog::CommitDialog(const QString &cwd, QWidget *parent)
     rootLayout->addWidget(m_statusLabel);
 
     connect(m_pushCheck, &QCheckBox::toggled, this, [this](bool push) {
-        m_commitBtn->setText(push ? QStringLiteral("Commit & Push") : QStringLiteral("Commit"));
+        m_commitBtn->setText(push ? QStringLiteral("Commit && Push") : QStringLiteral("Commit"));
     });
 
     refreshFiles();
