@@ -709,7 +709,7 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_pane->hide();
     root->addWidget(m_pane);
     m_pane->resize = [this](int asked) {
-        m_paneWidth = qMax(280, qMin(asked, width() - 420)); // the conversation keeps its room
+        m_paneWidth = qMax(qMax(280, m_pane->tabsWidth()), qMin(asked, width() - 420)); // the conversation keeps its room
         layoutForWidth();
     };
     m_pane->done = [this] {
@@ -2098,13 +2098,19 @@ void ChatView::layoutForWidth() {
     // As dragged, though never at the cost of the conversation's room.
     const int sideWidth = qBound(Sidebar::kMin, width() - 420, m_sidebarWidth ? m_sidebarWidth : int(Sidebar::kDefault));
     m_sidebar->setFixedWidth(sideWidth);
-    int paneWidth = m_paneWidth ? qMax(280, qMin(m_paneWidth, width() - 420)) : qBound(280, width() * 34 / 100, 460);
-    bool pane = m_pane->hasContent() && width() >= 640 && m_paneAsked.value_or(m_pane->hasFiles() && width() >= 1000);
+    // Until it is dragged it takes what the tab names need; a file being read gets more.
+    m_pane->ensurePolished();
+    const int names = qMax(280, m_pane->tabsWidth());
+    int paneWidth = m_paneWidth ? qMax(names, qMin(m_paneWidth, width() - 420))
+                    : file      ? qBound(names, width() * 34 / 100, qMax(names, 460))
+                                : names;
+    bool pane = m_pane->hasContent() && width() >= 640 && m_paneAsked.value_or(width() >= 900);
     bool sidebar = m_wantSidebar && (m_sidebarAsked ? width() >= 480 : width() >= 720);
     // A dragged pane gives way to the sessions before either is hidden.
-    if (pane && sidebar && m_paneWidth && width() - sideWidth - 420 >= 280) paneWidth = qMin(paneWidth, width() - sideWidth - 420);
+    if (pane && sidebar && m_paneWidth && width() - sideWidth - 420 >= 280) paneWidth = qMax(names, qMin(paneWidth, width() - sideWidth - 420));
     // The conversation keeps 420px; of the two side columns, one opened by hand wins.
-    if (pane && sidebar && width() - paneWidth - sideWidth < 420) (m_sidebarAsked ? pane : sidebar) = false;
+    if (pane && sidebar && width() - paneWidth - sideWidth < 420) // one opened by itself gives way to the sessions
+        (m_sidebarAsked || !m_paneAsked.value_or(false) ? pane : sidebar) = false;
     m_pane->setFixedWidth(paneWidth);
     m_pane->setVisible(pane);
     if (pane) m_pane->startTerminal(); // its tab may have been chosen while the pane was closed

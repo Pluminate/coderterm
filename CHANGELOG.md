@@ -5,7 +5,11 @@ All notable changes to this project will be documented in this file.
 ---
 
 ## [Unreleased]
+### Added
+- pluminate-ai chat: a download button on each picture in **Media** saves a copy to Downloads.
 ### Changed
+- pluminate-ai chat: the right pane is open from the start in a wide window, just wide enough for its tab names, and never narrower. A width you dragged is kept.
+- pluminate-ai chat: the "From …" and "You sent" labels on those pictures are small again, however wide the pane.
 - pluminate-ai chat: the box you type in stands out more from the background, above all in dark mode.
 ### Added
 - pluminate-ai chat: the agent is told when a message was dictated, so it reads misheard words as such (needs an up-to-date pluminate-ai).

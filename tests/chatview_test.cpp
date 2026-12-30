@@ -650,7 +650,7 @@ private slots:
         const QString line = QStringLiteral("Run git log ") + QStringLiteral("--oneline ").repeated(20);
         chat.receive({{"type", "side"}, {"activity", QJsonArray{"Read a.txt", line}}});
         for (QToolButton *button : chat.findChildren<QToolButton *>())
-            if (button->accessibleName() == "pane") button->click();
+            if (button->accessibleName() == "pane" && chat.findChild<QWidget *>(QStringLiteral("pane"))->isHidden()) button->click();
         auto *trace = chat.findChild<QListWidget *>(QStringLiteral("paneTrace"));
         chat.findChild<QTabWidget *>()->setCurrentIndex(3);
         QTRY_VERIFY(trace->isVisible());
@@ -681,7 +681,7 @@ private slots:
         chat.show();
         chat.receive({{"type", "side"}, {"activity", QJsonArray{"Run ls"}}});
         for (QToolButton *button : chat.findChildren<QToolButton *>())
-            if (button->accessibleName() == "pane") button->click();
+            if (button->accessibleName() == "pane" && chat.findChild<QWidget *>(QStringLiteral("pane"))->isHidden()) button->click();
         auto *pane = chat.findChild<QWidget *>(QStringLiteral("pane"));
         auto *tabs = chat.findChild<QTabWidget *>();
         QTRY_VERIFY(pane->isVisible() && pane->width() >= 280);
@@ -714,7 +714,7 @@ private slots:
         chat.show();
         auto *tabs = chat.findChild<QTabWidget *>();
         for (QToolButton *button : chat.findChildren<QToolButton *>())
-            if (button->accessibleName() == "pane") button->click(); // there even with nothing else to show
+            if (button->accessibleName() == "pane" && chat.findChild<QWidget *>(QStringLiteral("pane"))->isHidden()) button->click(); // there even with nothing else to show
         QVERIFY(started.isEmpty() && !chat.shell());
         tabs->setCurrentWidget(chat.findChild<QWidget *>(QStringLiteral("paneTerminal")));
         QCOMPARE(started, QStringList{"/tmp/project"});
@@ -803,15 +803,45 @@ private slots:
         QCOMPARE(resized.count(), 1);
     }
 
+    void theRightPaneStartsOpenAndShowsEveryTabName() {
+        ChatView chat(nullptr, true);
+        chat.resize(1100, 700);
+        chat.show();
+        chat.receive({{"type", "item"}, {"item", QJsonObject{{"kind", "user"}, {"body", "hello"}}}});
+        chat.receive({{"type", "state"}});
+        auto *pane = chat.findChild<QWidget *>(QStringLiteral("pane"));
+        QTRY_VERIFY(pane && pane->isVisible());
+        QTabBar *bar = pane->findChild<QTabBar *>();
+        QTRY_VERIFY(bar->width() >= bar->sizeHint().width());
+        QVERIFY(pane->width() < 460);
+    }
+
     void mediaIsAGridThatFillsThePane() {
         MediaGrid grid;
         grid.resize(360, 400);
         grid.show();
         QTest::qWait(50);
         QVERIFY(grid.gridSize().width() * 2 <= 360 && grid.gridSize().width() > 150); // two columns
-        const QImage sent = MediaGrid::tile("clip.mp4", "you").toImage(), got = MediaGrid::tile("clip.mp4", "Claude").toImage();
-        QCOMPARE(sent.pixelColor(16, 30), QColor(37, 99, 235));
-        QCOMPARE(got.pixelColor(16, 30), QColor(21, 128, 61));
+        QTemporaryDir from, to;
+        const QString path = from.filePath(QStringLiteral("shot.png"));
+        QImage picture(200, 400, QImage::Format_RGB32);
+        picture.fill(Qt::white);
+        QVERIFY(picture.save(path));
+        grid.saveTo = to.path();
+        grid.add(path, QStringLiteral("shot.png"), QStringLiteral("Claude Code"));
+        QSignalSpy opened(&grid, &QListWidget::itemClicked);
+        const QPoint button = grid.downloadButton(grid.item(0)).center();
+        QTest::mouseClick(grid.viewport(), Qt::LeftButton, {}, button);
+        QTest::mouseClick(grid.viewport(), Qt::LeftButton, {}, button);
+        QVERIFY(QFile::exists(to.filePath(QStringLiteral("shot.png"))));
+        QVERIFY(QFile::exists(to.filePath(QStringLiteral("shot (2).png")))); // the first one is kept
+        QCOMPARE(opened.count(), 0); // downloading does not open it
+        const QString out = qEnvironmentVariable("PL_SHOT");
+        if (!out.isEmpty()) {
+            grid.add(path, QStringLiteral("mine.png"), QStringLiteral("you"));
+            QTest::qWait(100);
+            grid.grab().save(out);
+        }
     }
 
     void whatIsSaidGoesIntoTheBox() {

@@ -15,6 +15,9 @@
 #include <QFileInfo>
 #include <QImageReader>
 #include <QMenu>
+#include <QStandardPaths>
+#include <QToolTip>
+#include <QFile>
 #include <QPlainTextEdit>
 #include <QTextDocument>
 #include <QTimer>
@@ -46,10 +49,38 @@ public:
         setTextElideMode(Qt::ElideMiddle);
         setVerticalScrollMode(ScrollPerPixel);
         setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setItemDelegate(new Marks(this));
+        saveTo = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
     }
 
-    // One size for every tile, saying on the picture which way it went.
-    static QPixmap tile(const QString &path, const QString &by) {
+    QString saveTo; // where the download button puts its copy
+
+    void add(const QString &path, const QString &name, const QString &by) {
+        auto *item = new QListWidgetItem(QIcon(tile(path)), name, this);
+        item->setData(Qt::UserRole, path);
+        item->setData(Qt::UserRole + 1, by);
+        item->setToolTip(path);
+    }
+
+    // The download button, in the corner of an item's picture.
+    QRect downloadButton(const QListWidgetItem *item) const {
+        const QRect cell = visualItemRect(item);
+        const int left = cell.x() + (cell.width() - iconSize().width()) / 2;
+        return QRect(left + iconSize().width() - 30, cell.y() + 6, 24, 24);
+    }
+
+    // A copy under the same name, never over a file that is there already.
+    QString download(const QString &path) const {
+        const QFileInfo from(path);
+        const QDir folder(saveTo);
+        QString to = folder.filePath(from.fileName());
+        for (int n = 2; QFileInfo::exists(to); ++n)
+            to = folder.filePath(QStringLiteral("%1 (%2).%3").arg(from.completeBaseName()).arg(n).arg(from.suffix()));
+        return QFile::copy(path, to) ? to : QString();
+    }
+
+    // One size for every tile.
+    static QPixmap tile(const QString &path) {
         QPixmap canvas(400, 300);
         canvas.fill(QColor(127, 127, 127, 30));
         QPainter painter(&canvas);
@@ -67,18 +98,6 @@ public:
             painter.setPen(QColor(127, 127, 127));
             painter.drawText(canvas.rect(), Qt::AlignCenter, QFileInfo(path).suffix().toUpper());
         }
-        const bool sent = by == QLatin1String("you");
-        const QString words = sent ? QStringLiteral("↑ You sent") : QStringLiteral("↓ From %1").arg(by);
-        QFont font = painter.font();
-        font.setPixelSize(28);
-        font.setBold(true);
-        painter.setFont(font);
-        const QRectF chip(10, 10, painter.fontMetrics().horizontalAdvance(words) + 28, 44);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(sent ? QColor(37, 99, 235) : QColor(21, 128, 61));
-        painter.drawRoundedRect(chip, 12, 12);
-        painter.setPen(Qt::white);
-        painter.drawText(chip, Qt::AlignCenter, words);
         return canvas;
     }
 
@@ -91,6 +110,59 @@ protected:
         setGridSize(QSize(cell, iconSize().height() + fontMetrics().height() + 18));
         QListWidget::resizeEvent(event);
     }
+    // A press on the download button is not one on the picture, which would open it.
+    void mousePressEvent(QMouseEvent *e) override {
+        if (!onButton(e->position().toPoint())) QListWidget::mousePressEvent(e);
+    }
+    void mouseReleaseEvent(QMouseEvent *e) override {
+        const QListWidgetItem *item = onButton(e->position().toPoint());
+        if (!item || e->button() != Qt::LeftButton) return QListWidget::mouseReleaseEvent(e);
+        const QString to = download(item->data(Qt::UserRole).toString());
+        QToolTip::showText(e->globalPosition().toPoint(),
+                           to.isEmpty() ? QStringLiteral("Could not save it") : QStringLiteral("Saved to %1").arg(to), this);
+    }
+
+private:
+    const QListWidgetItem *onButton(const QPoint &at) const {
+        const QListWidgetItem *item = itemAt(at);
+        return item && downloadButton(item).contains(at) ? item : nullptr;
+    }
+
+    // Which way each went, and the button. Drawn over the picture, so they stay small however large it is.
+    struct Marks : QStyledItemDelegate {
+        explicit Marks(MediaGrid *grid) : QStyledItemDelegate(grid), grid(grid) {}
+        void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+            QStyledItemDelegate::paint(painter, option, index);
+            const QString by = index.data(Qt::UserRole + 1).toString();
+            const bool sent = by == QLatin1String("you");
+            const QString words = sent ? QStringLiteral("↑ You sent") : QStringLiteral("↓ From %1").arg(by);
+            const QRect button = grid->downloadButton(grid->itemFromIndex(index));
+            painter->save();
+            painter->setRenderHint(QPainter::Antialiasing);
+            QFont font = option.font;
+            font.setPixelSize(10);
+            font.setBold(true);
+            painter->setFont(font);
+            const int left = button.right() + 6 - grid->iconSize().width() + 6;
+            const int wide = std::min(painter->fontMetrics().horizontalAdvance(words) + 12, button.left() - left - 4);
+            const QRectF chip(left, button.top() + 3, wide, 18);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(sent ? QColor(37, 99, 235) : QColor(21, 128, 61));
+            painter->drawRoundedRect(chip, 5, 5);
+            painter->setPen(Qt::white);
+            painter->drawText(chip, Qt::AlignCenter, painter->fontMetrics().elidedText(words, Qt::ElideRight, wide - 8));
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(QColor(0, 0, 0, 170));
+            painter->drawEllipse(button);
+            painter->setPen(QPen(Qt::white, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            const QPointF c = QRectF(button).center();
+            painter->drawLine(c + QPointF(0, -6), c + QPointF(0, 2));
+            painter->drawPolyline(QPolygonF{c + QPointF(-3.5, -1.5), c + QPointF(0, 2), c + QPointF(3.5, -1.5)});
+            painter->drawLine(c + QPointF(-5, 6), c + QPointF(5, 6));
+            painter->restore();
+        }
+        MediaGrid *grid;
+    };
 };
 
 // What the session has to browse beside its conversation: the files it changed, the media it shared
@@ -292,6 +364,11 @@ public:
     }
     bool fileShown() const { return m_preview && m_tabs->currentWidget() == m_preview; }
     QTabWidget *tabs() const { return m_tabs; }
+    // Just wide enough for every tab's name.
+    int tabsWidth() const {
+        const QMargins around = layout()->contentsMargins();
+        return m_tabs->tabBar()->sizeHint().width() + around.left() + around.right() + 2;
+    }
 
     // Only what changed is rebuilt: this arrives at nearly every step, under someone who is reading.
     void show(const QJsonObject &side) {
@@ -325,9 +402,7 @@ public:
                 const QJsonObject one = v.toObject();
                 const QString path = one.value("path").toString();
                 const QString by = one.value("by").toString();
-                auto *item = new QListWidgetItem(QIcon(MediaGrid::tile(path, by)), one.value("name").toString(), m_media);
-                item->setData(Qt::UserRole, path);
-                item->setToolTip(path);
+                m_media->add(path, one.value("name").toString(), by);
             }
         }
         if (activity != m_activityData) {
@@ -524,7 +599,8 @@ private:
     QString m_shown;
     QWidget *m_preview = nullptr; // the File tab, while it is open
     QTabWidget *m_tabs = nullptr;
-    QListWidget *m_files = nullptr, *m_media = nullptr;
+    QListWidget *m_files = nullptr;
+    MediaGrid *m_media = nullptr;
     QListWidget *m_activity = nullptr;
     LineText *m_lines = nullptr;
     QWidget *m_tracePage = nullptr;

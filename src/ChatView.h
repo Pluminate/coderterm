@@ -133,7 +133,7 @@ private:
     QTimer m_talkTimer; // one rebuild for a burst of changes
     ChatPane *m_pane = nullptr;
     QToolButton *m_paneButton = nullptr;
-    std::optional<bool> m_paneAsked; // unset: it opens by itself for changes and media in a wide view
+    std::optional<bool> m_paneAsked; // unset: open by itself in a wide view
     QPointer<QWidget> m_confirm;      // "Close this chat?", while it is asked
     bool m_sidebarAsked = false;      // opened by hand, so it stays while there is any room
     QToolButton *m_gitMenu = nullptr; // stands in for the three git buttons in a narrow view
