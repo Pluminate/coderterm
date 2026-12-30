@@ -822,6 +822,12 @@ private slots:
         chat.receive({{"type", "voice"}, {"status", "idle"}, {"text", "explain this"}});
         QCOMPARE(input->toPlainText(), QStringLiteral("Please explain this")); // to check, not yet sent
         QVERIFY(mic->isEnabled() && !mic->property("recording").toBool());
+        QSignalSpy sent(&chat, &ChatView::sent);
+        QTest::keyClick(input, Qt::Key_Return);
+        QVERIFY(sent.takeFirst().at(0).toJsonObject().value("voice").toBool());
+        input->setPlainText("typed");
+        QTest::keyClick(input, Qt::Key_Return);
+        QVERIFY(!sent.takeFirst().at(0).toJsonObject().contains("voice"));
         chat.receive({{"type", "voice"}, {"status", "idle"}, {"problem", "No speech heard."}});
         auto *box = chat.findChild<QMessageBox *>("voiceProblem");
         QVERIFY(box && box->text() == "No speech heard.");

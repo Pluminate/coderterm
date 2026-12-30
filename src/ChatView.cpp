@@ -1018,6 +1018,9 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_voiceClock->setInterval(500);
     connect(m_voiceClock, &QTimer::timeout, this, [this] { voiceButton(); });
     connect(m_mic, &QToolButton::clicked, this, [this] { toggleVoice(); focusInput(); });
+    connect(m_input, &QPlainTextEdit::textChanged, this, [this] { // wiped: what was spoken is gone
+        if (m_input->document()->isEmpty()) m_dictated = false;
+    });
     tools->addWidget(m_mic);
     voiceButton();
     m_send = new QPushButton(QStringLiteral("Send  ↵"), m_composer);
@@ -1081,6 +1084,7 @@ void ChatView::showVoice(const QJsonObject &voice) {
         // Where the cursor is, with a space from what is already there.
         const QString typed = m_input->toPlainText().left(m_input->textCursor().position());
         m_input->insertPlainText((typed.isEmpty() || typed.back().isSpace() ? QString() : QStringLiteral(" ")) + heard);
+        m_dictated = true;
         if (std::exchange(m_sendHeard, false)) submit();
     }
     if (m_voice == "idle") m_sendHeard = false;
@@ -1145,7 +1149,10 @@ void ChatView::submit() {
     }
     const QString text = m_input->toPlainText().trimmed();
     if (text.isEmpty() && m_files.isEmpty()) return;
-    send({{"type", "send"}, {"text", text}, {"images", QJsonArray::fromStringList(m_files)}});
+    QJsonObject message{{"type", "send"}, {"text", text}, {"images", QJsonArray::fromStringList(m_files)}};
+    if (m_dictated) message.insert("voice", true); // the agent is told that words may be misheard
+    send(message);
+    m_dictated = false;
     m_input->clear();
     m_commands->hide();
     m_files.clear();
@@ -1214,6 +1221,7 @@ void ChatView::receive(const QJsonObject &message) {
         const QString typed = m_input->toPlainText(), back = message.value("text").toString();
         m_input->setPlainText(typed.isEmpty() ? back : typed + QLatin1Char('\n') + back);
         m_input->moveCursor(QTextCursor::End);
+        if (message.value("voice").toBool()) m_dictated = true;
         for (const QJsonValue &v : message.value("images").toArray())
             if (!m_files.contains(v.toString())) m_files << v.toString();
         showAttachments();

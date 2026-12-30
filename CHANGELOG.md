@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 ### Added
+- pluminate-ai chat: the agent is told when a message was dictated, so it reads misheard words as such (needs an up-to-date pluminate-ai).
 - Without Oh My Zsh: as you type, the rest of an earlier command is offered in gray, and → or End takes it.
 - Without your own completion setup: Tab opens a menu in zsh and PowerShell. **Settings** turns both off.
 

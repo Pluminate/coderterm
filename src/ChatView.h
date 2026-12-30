@@ -182,6 +182,7 @@ private:
     QTextEdit *m_askDetail = nullptr;   // the whole command being asked about
     QPushButton *m_askYes = nullptr, *m_askNo = nullptr;
     QString m_askId;
+    bool m_dictated = false; // the box holds words that were spoken
     QListWidget *m_commands = nullptr;
     QFrame *m_composer = nullptr;
     QLabel *m_attachments = nullptr;
