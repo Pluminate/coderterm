@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QTextBlock>
 #include <QTextLayout>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QTabWidget>
 #include <QFile>
@@ -485,11 +486,23 @@ private slots:
         QTRY_COMPARE(reply->text(), QStringLiteral("It is the cache.")); // what followed the work
         auto *message = activity->findChild<QLabel *>("turnMessage");
         QVERIFY(message->text().size() < 100);
-        auto *more = activity->findChild<QPushButton *>("turnMore");
-        more->click();
+        auto *chevron = activity->findChild<QToolButton *>("turnChevron");
+        chevron->click();
         QCOMPARE(message->text(), question.trimmed());
         QVERIFY(reply->text().contains("Let me look."));
-        QCOMPARE(more->text(), QStringLiteral("Less"));
+        QWidget *card = message->parentWidget(); // a click on the card folds it, and another opens it
+        QTest::mouseClick(card, Qt::LeftButton, Qt::NoModifier, QPoint(3, 3));
+        QVERIFY(message->text() != question.trimmed());
+        QTest::mouseClick(card, Qt::LeftButton, Qt::NoModifier, QPoint(3, 3));
+        QCOMPARE(message->text(), question.trimmed());
+        QVERIFY(activity->findChild<QToolButton *>("turnOpen"));
+        QContextMenuEvent ask(QContextMenuEvent::Mouse, QPoint(3, 3), card->mapToGlobal(QPoint(3, 3)));
+        QApplication::sendEvent(card, &ask);
+        auto *menu = card->findChild<QMenu *>();
+        QVERIFY(menu && menu->actions().size() == 2 && menu->actions().first()->text() == "Open");
+        menu->actions().last()->trigger();
+        QVERIFY(QApplication::clipboard()->text().startsWith("Please explain"));
+        menu->close();
         chat.receive({{"type", "reset"}, {"items", QJsonArray{}}});
         QTRY_VERIFY(!activity->findChild<QLabel *>("turnReply"));
     }
@@ -516,12 +529,20 @@ private slots:
         chat.receive({{"type", "side"}, {"activity", QJsonArray{"Run ls", "Read a.txt"}}});
         auto *trace = chat.findChild<QListWidget *>(QStringLiteral("paneTrace"));
         QVERIFY(trace);
-        trace->item(0)->setSelected(true);
+        QCOMPARE(trace->item(0)->text(), QStringLiteral("Read a.txt")); // the newest on top
+        trace->item(1)->setSelected(true);
         chat.receive({{"type", "side"}, {"activity", QJsonArray{"Run ls", "Read a.txt", "Run pwd"}}});
-        QVERIFY(trace->item(0)->isSelected()); // still selected
-        trace->item(2)->setSelected(true);
-        trace->actions().first()->trigger();
-        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("Run ls\nRun pwd"));
+        QCOMPARE(trace->item(0)->text(), QStringLiteral("Run pwd"));
+        QVERIFY(trace->item(2)->isSelected()); // still selected
+        trace->item(0)->setSelected(true);
+        trace->actions().last()->trigger(); // Open, then Copy
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("Run pwd\nRun ls")); // as shown
+        auto *order = chat.findChild<QToolButton *>("traceOrder");
+        order->click();
+        QCOMPARE(trace->item(0)->text(), QStringLiteral("Run ls"));
+        QCOMPARE(trace->item(2)->text(), QStringLiteral("Run pwd"));
+        order->click();
+        QCOMPARE(trace->item(0)->text(), QStringLiteral("Run pwd"));
     }
 
     void aClickOpensATraceLineInFull() {
@@ -529,11 +550,11 @@ private slots:
         chat.resize(1100, 700);
         chat.show();
         const QString line = QStringLiteral("Run git log ") + QStringLiteral("--oneline ").repeated(20);
-        chat.receive({{"type", "side"}, {"activity", QJsonArray{line, "Read a.txt"}}});
+        chat.receive({{"type", "side"}, {"activity", QJsonArray{"Read a.txt", line}}});
         for (QToolButton *button : chat.findChildren<QToolButton *>())
             if (button->accessibleName() == "pane") button->click();
         auto *trace = chat.findChild<QListWidget *>(QStringLiteral("paneTrace"));
-        chat.findChild<QTabWidget *>()->setCurrentWidget(trace);
+        chat.findChild<QTabWidget *>()->setCurrentIndex(3);
         QTRY_VERIFY(trace->isVisible());
         const int closed = trace->visualItemRect(trace->item(0)).height();
         QTest::mouseClick(trace->viewport(), Qt::LeftButton, Qt::NoModifier, trace->visualItemRect(trace->item(0)).center());

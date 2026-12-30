@@ -1,7 +1,15 @@
 #pragma once
+#include <QApplication>
+#include <QFontInfo>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPainter>
+#include <QToolButton>
+#include <algorithm>
 #include <QAction>
 #include <QClipboard>
 #include <QDesktopServices>
+#include <QDir>
 #include <QGuiApplication>
 #include <QMouseEvent>
 #include <QFileInfo>
@@ -86,6 +94,10 @@ public:
             if (!(QGuiApplication::keyboardModifiers() & (Qt::ShiftModifier | Qt::ControlModifier))) expand(item);
         });
         m_activity->setContextMenuPolicy(Qt::ActionsContextMenu);
+        auto *openAction = new QAction(QStringLiteral("Open"), m_activity);
+        QObject::connect(openAction, &QAction::triggered, this, [this] { openStep(m_activity->currentItem()); });
+        m_activity->addAction(openAction);
+        m_lines->openStep = [this] { openStep(m_activity->itemFromIndex(m_lines->open)); };
         auto *copyAction = new QAction(QStringLiteral("Copy"), m_activity);
         QObject::connect(copyAction, &QAction::triggered, this, [this] { copyTrace(); });
         m_activity->addAction(copyAction);
@@ -93,11 +105,51 @@ public:
         m_tabs->addTab(changes, QStringLiteral("Changes"));
         m_tabs->addTab(m_media, QStringLiteral("Media"));
         m_tabs->addTab(m_talk, QStringLiteral("Activity"));
-        m_tabs->addTab(m_activity, QStringLiteral("Trace"));
+        // The list, under a line that says how many steps and in which order.
+        m_tracePage = new QWidget();
+        auto *traceLayout = new QVBoxLayout(m_tracePage);
+        traceLayout->setContentsMargins(0, 2, 0, 0);
+        traceLayout->setSpacing(2);
+        auto *bar = new QHBoxLayout();
+        bar->setContentsMargins(8, 0, 2, 0);
+        m_traceCount = new QLabel(m_tracePage);
+        m_traceCount->setObjectName(QStringLiteral("traceCount"));
+        m_traceOrder = new QToolButton(m_tracePage);
+        m_traceOrder->setObjectName(QStringLiteral("traceOrder"));
+        m_traceOrder->setCursor(Qt::PointingHandCursor);
+        m_traceOrder->setFocusPolicy(Qt::NoFocus);
+        bar->addWidget(m_traceCount, 1);
+        bar->addWidget(m_traceOrder);
+        traceLayout->addLayout(bar);
+        traceLayout->addWidget(m_activity, 1);
+        QObject::connect(m_traceOrder, &QToolButton::clicked, this, [this] { setNewestFirst(!newestFirst()); });
+        showOrder();
+        m_tabs->addTab(m_tracePage, QStringLiteral("Trace"));
         QObject::connect(m_tabs, &QTabWidget::currentChanged, this, [this] { startTerminal(); });
     }
 
     QListWidget *trace() const { return m_activity; }
+    static bool &newestFirst() { // one choice for every chat while PlumTerm runs
+        static bool newest = true;
+        return newest;
+    }
+    void showOrder() {
+        m_traceOrder->setText(newestFirst() ? QStringLiteral("Newest first  ↓") : QStringLiteral("Oldest first  ↑"));
+        m_traceOrder->setToolTip(newestFirst() ? QStringLiteral("Show the oldest first") : QStringLiteral("Show the newest first"));
+        const qsizetype n = m_activity->count();
+        m_traceCount->setText(n == 1 ? QStringLiteral("1 step") : QStringLiteral("%1 steps").arg(n));
+    }
+    void setNewestFirst(bool newest) {
+        expand(nullptr);
+        newestFirst() = newest;
+        QList<QListWidgetItem *> items;
+        while (m_activity->count()) items.prepend(m_activity->takeItem(m_activity->count() - 1));
+        std::reverse(items.begin(), items.end());
+        for (QListWidgetItem *item : std::as_const(items)) m_activity->addItem(item);
+        m_activity->scrollToTop();
+        if (!newest) m_activity->scrollToBottom();
+        showOrder();
+    }
     void expand(QListWidgetItem *item) { // one line open at a time; null closes it
         if (QListWidgetItem *open = m_activity->itemFromIndex(m_lines->open)) {
             m_lines->open = QPersistentModelIndex();
@@ -108,6 +160,19 @@ public:
             m_activity->openPersistentEditor(item);
         }
         m_activity->doItemsLayout();
+    }
+    std::function<void(const QString &)> openFile; // a file a step names
+    // "Open" on a step: the file it worked on, or else the whole of its line.
+    void openStep(QListWidgetItem *item) {
+        if (!item) return;
+        const QString line = item->toolTip();
+        for (const char *verb : {"Read ", "Edit ", "Write "}) {
+            if (!line.startsWith(QLatin1String(verb)) || !openFile) continue;
+            QString path = line.mid(int(qstrlen(verb))).trimmed();
+            if (path.startsWith(QStringLiteral("~/"))) path.replace(0, 1, QDir::homePath());
+            return openFile(path);
+        }
+        if (m_activity->indexFromItem(item) != m_lines->open) expand(item);
     }
     void selectTrace() { m_activity->selectAll(); }
     void copyTrace() const { // the selected lines, whole even where the list cuts them short
@@ -209,14 +274,18 @@ public:
             m_activityData = activity;
             QScrollBar *bar = m_activity->verticalScrollBar();
             const int scrolled = bar->value();
-            const bool following = scrolled >= bar->maximum();
+            // At the end the new steps arrive at, the list keeps up with them.
+            const bool following = newestFirst() ? scrolled <= bar->minimum() : scrolled >= bar->maximum();
             if (!grew) m_activity->clear();
             for (qsizetype i = from; i < activity.size(); ++i) {
-                auto *item = new QListWidgetItem(activity[i].toString().simplified(), m_activity);
+                auto *item = new QListWidgetItem(activity[i].toString().simplified());
                 item->setToolTip(activity[i].toString());
+                m_activity->insertItem(newestFirst() ? 0 : m_activity->count(), item);
             }
-            if (following) m_activity->scrollToBottom();
-            else bar->setValue(scrolled);
+            if (!following) bar->setValue(newestFirst() && grew ? scrolled + int(activity.size() - from) : scrolled);
+            else if (newestFirst()) m_activity->scrollToTop();
+            else m_activity->scrollToBottom();
+            showOrder();
         }
 
         const int counts[] = {m_files->count(), m_media->count(), int(m_activity->count())};
@@ -248,10 +317,66 @@ private:
     struct LineText : QStyledItemDelegate {
         using QStyledItemDelegate::QStyledItemDelegate;
         QPersistentModelIndex open;
-        std::function<void()> close;
+        std::function<void()> close, openStep;
 
+        // A step: what was done as a coloured tag, then what it was done to.
+        void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+            QStyleOptionViewItem row = option;
+            initStyleOption(&row, index);
+            row.text.clear();
+            const QWidget *widget = row.widget;
+            (widget ? widget->style() : QApplication::style())->drawControl(QStyle::CE_ItemViewItem, &row, painter, widget);
+            if (index == open) return; // the editor is over it
+            static const struct { const char *verb, *tag, *color; } kinds[] = {
+                {"Search the web for", "Web", "#2dd4bf"}, {"Run", "Run", "#f59e0b"},    {"Edit", "Edit", "#22c55e"},
+                {"Write", "Write", "#22c55e"},           {"Read", "Read", "#3b82f6"},  {"Search", "Find", "#a78bfa"},
+                {"List", "List", "#a78bfa"},             {"Fetch", "Fetch", "#2dd4bf"}};
+            QString line = index.data().toString(), tag;
+            QColor color;
+            for (const auto &kind : kinds) {
+                const QString verb = QLatin1String(kind.verb) + QLatin1Char(' ');
+                if (!line.startsWith(verb)) continue;
+                line.remove(0, verb.size());
+                tag = QLatin1String(kind.tag);
+                color = QColor(QLatin1String(kind.color));
+                break;
+            }
+            painter->save();
+            painter->setRenderHint(QPainter::Antialiasing);
+            const QColor text = option.palette.color(QPalette::Text);
+            QColor faint = text;
+            faint.setAlpha(22);
+            painter->fillRect(QRect(option.rect.left() + 8, option.rect.bottom(), option.rect.width() - 16, 1), faint);
+            QRect area = option.rect.adjusted(8, 0, -8, 0);
+            QFont small = QApplication::font();
+            small.setPixelSize(qMax(9, QFontInfo(option.font).pixelSize() - 1));
+            small.setWeight(QFont::DemiBold);
+            const int tagWidth = QFontMetrics(small).horizontalAdvance(QStringLiteral("Write")) + 14;
+            if (!tag.isEmpty()) {
+                const QRect pill(area.left(), area.center().y() - 8, tagWidth, 18);
+                QColor back = color;
+                back.setAlpha(38);
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(back);
+                painter->drawRoundedRect(pill, 5, 5);
+                painter->setFont(small);
+                painter->setPen(color.darker(text.lightness() > 128 ? 100 : 135));
+                painter->drawText(pill, Qt::AlignCenter, tag);
+            }
+            area.setLeft(area.left() + tagWidth + 8);
+            QColor ink = text;
+            if (tag.isEmpty()) ink.setAlpha(150); // a note on the run, not a step of it
+            painter->setFont(option.font);
+            painter->setPen(ink);
+            // A path says most at its end, a command at its start.
+            const bool path = tag == QLatin1String("Read") || tag == QLatin1String("Edit") || tag == QLatin1String("Write");
+            painter->drawText(area, Qt::AlignLeft | Qt::AlignVCenter,
+                              QFontMetrics(option.font).elidedText(line, path ? Qt::ElideLeft : Qt::ElideRight, area.width()));
+            painter->restore();
+        }
         QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
             QSize size = QStyledItemDelegate::sizeHint(option, index);
+            size.setHeight(qMax(30, QFontMetrics(option.font).height() + 14));
             const auto *list = qobject_cast<const QListWidget *>(parent());
             if (index != open || !list) return size;
             QTextDocument text;
@@ -273,8 +398,11 @@ private:
             text->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
             text->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
             text->setContextMenuPolicy(Qt::CustomContextMenu);
-            QObject::connect(text, &QWidget::customContextMenuRequested, text, [text](const QPoint &at) {
+            QObject::connect(text, &QWidget::customContextMenuRequested, text, [this, text](const QPoint &at) {
                 QMenu menu(text);
+                menu.addAction(QStringLiteral("Open"), text, [this] {
+                    if (openStep) openStep();
+                });
                 menu.addAction(QStringLiteral("Copy"), text, [text] { // the selection, or else the line
                     if (text->textCursor().hasSelection()) text->copy();
                     else QGuiApplication::clipboard()->setText(text->toPlainText());
@@ -335,6 +463,9 @@ private:
     QListWidget *m_files = nullptr, *m_media = nullptr;
     QListWidget *m_activity = nullptr;
     LineText *m_lines = nullptr;
+    QWidget *m_tracePage = nullptr;
+    QLabel *m_traceCount = nullptr;
+    QToolButton *m_traceOrder = nullptr;
     QWidget *m_edge = nullptr;
     QTextBrowser *m_diff = nullptr;
 };

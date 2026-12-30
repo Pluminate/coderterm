@@ -659,6 +659,7 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_talkTimer.setSingleShot(true);
     m_talkTimer.setInterval(0);
     connect(&m_talkTimer, &QTimer::timeout, this, &ChatView::showConversation);
+    m_pane->openFile = [this](const QString &reference) { preview()->openReference(reference, codeDirectories()); };
     m_pane->conversation()->chosen = [this](int i) {
         const QWidget *row = i < m_exchanges.size() ? m_exchanges[i].row.data() : nullptr;
         if (!row) return;
@@ -1950,7 +1951,13 @@ void ChatView::restyle() {
         "#turn:hover { border-color: @accent; }"
         "QLabel#turnMessage { font-size: 12px; font-weight: 600; }"
         "QLabel#turnReply { font-size: 12px; color: @muted; }"
-        "QPushButton#turnMore { background: transparent; border: none; color: @accent; font-size: 12px; padding: 2px 0 0 0; }"
+        "QToolButton#turnChevron, QToolButton#turnOpen { background: transparent; border: none; border-radius: 6px; padding: 0; }"
+        "QToolButton#turnOpen { border: 1px solid @edge; }"
+        "QToolButton#turnChevron:hover, QToolButton#turnOpen:hover { background: @hover; }"
+        "#pane QListWidget#paneTrace::item { padding: 0; border-radius: 6px; }"
+        "QLabel#traceCount { color: @muted; font-size: 11px; }"
+        "QToolButton#traceOrder { background: transparent; border: 1px solid @edge; border-radius: 6px; color: @muted; font-size: 11px; padding: 2px 8px; }"
+        "QToolButton#traceOrder:hover { border-color: @accent; color: @text; }"
         "#pane QSplitter::handle { background: @edge; height: 1px; }"
         "#paneTrace QPlainTextEdit { background: @field; color: @text; border: none; border-radius: 6px; padding: 0 0 0 7px; "
         "font-family: Menlo, Consolas, monospace; font-size: 11px; selection-background-color: #2563eb; selection-color: #ffffff; }"
