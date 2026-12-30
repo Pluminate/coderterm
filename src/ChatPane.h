@@ -6,7 +6,11 @@
 #include <QMouseEvent>
 #include <QFileInfo>
 #include <QImageReader>
-#include <QLineEdit>
+#include <QMenu>
+#include <QPlainTextEdit>
+#include <QTextDocument>
+#include <QTimer>
+#include <QtMath>
 #include <QStyledItemDelegate>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -26,6 +30,7 @@
 // What the session has to browse beside its conversation: the files it changed, the media it shared
 // and what its agents did. The program sends it all as one "side" message.
 class ChatPane : public QWidget {
+    struct LineText;
 public:
     using DiffHtml = std::function<QString(const QString &)>;
 
@@ -65,15 +70,21 @@ public:
 
         m_talk = new ChatActivity();
 
-        // One line per step. Click, drag or Shift+click to select lines; Cmd+C or the menu copies.
-        // A double-click opens a line as text, to select part of it.
+        // One line per step. A click opens a line in full, as text to select from; a second closes it.
+        // Drag, Shift+click or Cmd+click select whole lines; Cmd+C or the menu copies.
         m_activity = new QListWidget();
         m_activity->setObjectName(QStringLiteral("paneTrace"));
         m_activity->setTextElideMode(Qt::ElideRight);
         m_activity->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         m_activity->setSelectionMode(QAbstractItemView::ExtendedSelection);
-        m_activity->setEditTriggers(QAbstractItemView::DoubleClicked);
-        m_activity->setItemDelegate(new LineText(m_activity));
+        m_activity->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        m_activity->setResizeMode(QListView::Adjust); // an open line wraps to the pane's width
+        m_lines = new LineText(m_activity);
+        m_lines->close = [this] { expand(nullptr); };
+        m_activity->setItemDelegate(m_lines);
+        QObject::connect(m_activity, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
+            if (!(QGuiApplication::keyboardModifiers() & (Qt::ShiftModifier | Qt::ControlModifier))) expand(item);
+        });
         m_activity->setContextMenuPolicy(Qt::ActionsContextMenu);
         auto *copyAction = new QAction(QStringLiteral("Copy"), m_activity);
         QObject::connect(copyAction, &QAction::triggered, this, [this] { copyTrace(); });
@@ -87,6 +98,17 @@ public:
     }
 
     QListWidget *trace() const { return m_activity; }
+    void expand(QListWidgetItem *item) { // one line open at a time; null closes it
+        if (QListWidgetItem *open = m_activity->itemFromIndex(m_lines->open)) {
+            m_lines->open = QPersistentModelIndex();
+            m_activity->closePersistentEditor(open);
+        }
+        if (item) {
+            m_lines->open = m_activity->indexFromItem(item);
+            m_activity->openPersistentEditor(item);
+        }
+        m_activity->doItemsLayout();
+    }
     void selectTrace() { m_activity->selectAll(); }
     void copyTrace() const { // the selected lines, whole even where the list cuts them short
         QStringList lines;
@@ -192,7 +214,6 @@ public:
             for (qsizetype i = from; i < activity.size(); ++i) {
                 auto *item = new QListWidgetItem(activity[i].toString().simplified(), m_activity);
                 item->setToolTip(activity[i].toString());
-                item->setFlags(item->flags() | Qt::ItemIsEditable); // to open as text, never to change
             }
             if (following) m_activity->scrollToBottom();
             else bar->setValue(scrolled);
@@ -223,18 +244,69 @@ protected:
     }
 
 private:
-    // The whole of a line as read-only text in its place.
+    // An open line: all of it, wrapped, as read-only text in the list.
     struct LineText : QStyledItemDelegate {
         using QStyledItemDelegate::QStyledItemDelegate;
+        QPersistentModelIndex open;
+        std::function<void()> close;
+
+        QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+            QSize size = QStyledItemDelegate::sizeHint(option, index);
+            const auto *list = qobject_cast<const QListWidget *>(parent());
+            if (index != open || !list) return size;
+            QTextDocument text;
+            text.setDefaultFont(option.font);
+            QTextOption wrap;
+            wrap.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+            text.setDefaultTextOption(wrap);
+            text.setPlainText(index.data(Qt::ToolTipRole).toString());
+            text.setTextWidth(list->viewport()->width() - 14); // the editor's padding
+            size.setWidth(list->viewport()->width());
+            size.setHeight(qMax(size.height(), qCeil(text.size().height()) + 6));
+            return size;
+        }
         QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &, const QModelIndex &) const override {
-            auto *text = new QLineEdit(parent);
+            auto *text = new QPlainTextEdit(parent);
             text->setReadOnly(true);
+            text->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+            text->setFrameShape(QFrame::NoFrame);
+            text->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+            text->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+            text->setContextMenuPolicy(Qt::CustomContextMenu);
+            QObject::connect(text, &QWidget::customContextMenuRequested, text, [text](const QPoint &at) {
+                QMenu menu(text);
+                menu.addAction(QStringLiteral("Copy"), text, [text] { // the selection, or else the line
+                    if (text->textCursor().hasSelection()) text->copy();
+                    else QGuiApplication::clipboard()->setText(text->toPlainText());
+                });
+                menu.exec(text->viewport()->mapToGlobal(at));
+            });
+            text->viewport()->installEventFilter(const_cast<LineText *>(this));
             return text;
         }
+        bool eventFilter(QObject *watched, QEvent *event) override {
+            // A click that selected nothing closes the line again.
+            if (event->type() == QEvent::MouseButtonRelease && static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton) {
+                auto *text = qobject_cast<QPlainTextEdit *>(watched->parent());
+                if (text && !text->textCursor().hasSelection() && close)
+                    QTimer::singleShot(0, this, close); // not from inside the editor's own event
+                if (text) return false;
+            }
+            return QStyledItemDelegate::eventFilter(watched, event);
+        }
         void setEditorData(QWidget *editor, const QModelIndex &index) const override {
-            static_cast<QLineEdit *>(editor)->setText(index.data(Qt::ToolTipRole).toString().simplified());
+            auto *text = static_cast<QPlainTextEdit *>(editor);
+            const QString line = index.data(Qt::ToolTipRole).toString();
+            if (text->toPlainText() != line) text->setPlainText(line);
         }
         void setModelData(QWidget *, QAbstractItemModel *, const QModelIndex &) const override {}
+        void updateEditorGeometry(QWidget *editor, const QStyleOptionViewItem &option, const QModelIndex &) const override {
+            const auto *list = qobject_cast<const QListWidget *>(parent());
+            QRect rect = option.rect;
+            // A row can be laid out wider than the list, and the text would then not wrap.
+            if (list) rect.setWidth(qMin(rect.width(), list->viewport()->width() - rect.x()));
+            editor->setGeometry(rect);
+        }
     };
 
     struct Edge : QWidget {
@@ -262,6 +334,7 @@ private:
     QTabWidget *m_tabs = nullptr;
     QListWidget *m_files = nullptr, *m_media = nullptr;
     QListWidget *m_activity = nullptr;
+    LineText *m_lines = nullptr;
     QWidget *m_edge = nullptr;
     QTextBrowser *m_diff = nullptr;
 };

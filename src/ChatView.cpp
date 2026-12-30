@@ -1530,7 +1530,7 @@ void ChatView::copy() {
     QWidget *focus = QApplication::focusWidget();
     if (focus == m_pane->trace()) return m_pane->copyTrace();
     if (auto *edit = qobject_cast<QPlainTextEdit *>(focus)) edit->copy();
-    else if (auto *line = qobject_cast<QLineEdit *>(focus)) line->copy(); // the search box, or an opened trace line
+    else if (focus == m_search) m_search->copy();
     else if (auto *view = qobject_cast<QTextEdit *>(focus)) view->copy();
     else if (auto *label = qobject_cast<QLabel *>(focus)) QApplication::clipboard()->setText(label->selectedText());
 }
@@ -1545,7 +1545,8 @@ void ChatView::selectAll() {
     QWidget *focus = QApplication::focusWidget();
     if (focus == m_pane->trace()) return m_pane->selectTrace();
     if (auto *view = qobject_cast<QTextEdit *>(focus)) view->selectAll();
-    else if (auto *line = qobject_cast<QLineEdit *>(focus)) line->selectAll();
+    else if (focus == m_search) m_search->selectAll();
+    else if (auto *text = qobject_cast<QPlainTextEdit *>(focus)) text->selectAll(); // the composer, or an open trace line
     else m_input->selectAll();
 }
 
@@ -1744,8 +1745,8 @@ void ChatView::restyle() {
         "QLabel#turnReply { font-size: 12px; color: @muted; }"
         "QPushButton#turnMore { background: transparent; border: none; color: @accent; font-size: 12px; padding: 2px 0 0 0; }"
         "#pane QSplitter::handle { background: @edge; height: 1px; }"
-        "#paneTrace QLineEdit { background: @field; color: @text; border: 1px solid @accent; border-radius: 6px; padding: 0 5px; "
-        "selection-background-color: #2563eb; selection-color: #ffffff; }"
+        "#paneTrace QPlainTextEdit { background: @field; color: @text; border: none; border-radius: 6px; padding: 0 0 0 7px; "
+        "font-family: Menlo, Consolas, monospace; font-size: 11px; selection-background-color: #2563eb; selection-color: #ffffff; }"
         "QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }"
         "QScrollBar::handle:vertical { background: @edge; border-radius: 3px; min-height: 30px; }"
         "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical, QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { height: 0; background: none; }");

@@ -24,7 +24,7 @@ All notable changes to this project will be documented in this file.
 - **Settings › Appearance** has a font and a font size for the terminal, the chat and the file preview.
 - The chat's side pane has a **Terminal** tab: your own shell in the project folder. `pluminate-ai` doesn't start in it.
 - The chat's side pane keeps one width on every tab, and its left edge can be dragged.
-- Trace lines can be selected and copied; double-click one to select part of it.
+- A trace line opens in full on a click, to read or select part of it; lines can be selected and copied.
 - A session that is working shows its spinner at the end of its row.
 
 ### Fixed

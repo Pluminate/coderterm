@@ -6,6 +6,8 @@
 #include "TextFont.h"
 #include <QDesktopServices>
 #include <QDir>
+#include <QTextBlock>
+#include <QTextLayout>
 #include <QMouseEvent>
 #include <QTabWidget>
 #include <QFile>
@@ -382,26 +384,35 @@ private slots:
         QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("Run ls\nRun pwd"));
     }
 
-    void partOfATraceLineCanBeCopied() {
+    void aClickOpensATraceLineInFull() {
         ChatView chat(nullptr, true);
         chat.resize(1100, 700);
         chat.show();
-        chat.receive({{"type", "side"}, {"activity", QJsonArray{"Run git status"}}});
+        const QString line = QStringLiteral("Run git log ") + QStringLiteral("--oneline ").repeated(20);
+        chat.receive({{"type", "side"}, {"activity", QJsonArray{line, "Read a.txt"}}});
         for (QToolButton *button : chat.findChildren<QToolButton *>())
             if (button->accessibleName() == "pane") button->click();
-        auto *tabs = chat.findChild<QTabWidget *>();
         auto *trace = chat.findChild<QListWidget *>(QStringLiteral("paneTrace"));
-        tabs->setCurrentWidget(trace);
+        chat.findChild<QTabWidget *>()->setCurrentWidget(trace);
         QTRY_VERIFY(trace->isVisible());
-        const QPoint at = trace->visualItemRect(trace->item(0)).center();
-        QTest::mouseClick(trace->viewport(), Qt::LeftButton, Qt::NoModifier, at);
-        QTest::mouseDClick(trace->viewport(), Qt::LeftButton, Qt::NoModifier, at);
-        auto *line = trace->findChild<QLineEdit *>();
-        QVERIFY(line && line->isReadOnly());
-        line->setSelection(4, 3);
-        line->copy();
+        const int closed = trace->visualItemRect(trace->item(0)).height();
+        QTest::mouseClick(trace->viewport(), Qt::LeftButton, Qt::NoModifier, trace->visualItemRect(trace->item(0)).center());
+        auto *text = trace->findChild<QPlainTextEdit *>();
+        QVERIFY(text && text->isReadOnly());
+        QTRY_VERIFY(trace->visualItemRect(trace->item(0)).height() > closed * 2);
+        QTRY_COMPARE(text->height(), trace->visualItemRect(trace->item(0)).height());
+        QVERIFY(text->width() <= trace->viewport()->width()); // wrapped, not running off the side
+        QTRY_VERIFY(text->document()->firstBlock().layout()->lineCount() > 1);
+        QTextCursor cursor = text->textCursor();
+        cursor.setPosition(4);
+        cursor.setPosition(7, QTextCursor::KeepAnchor);
+        text->setTextCursor(cursor);
+        text->copy();
         QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("git"));
-        QCOMPARE(trace->item(0)->text(), QStringLiteral("Run git status"));
+        cursor.clearSelection();
+        text->setTextCursor(cursor);
+        QTest::mouseClick(text->viewport(), Qt::LeftButton, Qt::NoModifier, QPoint(5, 5));
+        QTRY_COMPARE(trace->visualItemRect(trace->item(0)).height(), closed);
     }
 
     void thePaneKeepsOneWidthAndCanBeDragged() {
