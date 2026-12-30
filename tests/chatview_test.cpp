@@ -947,8 +947,8 @@ private slots:
         chat.receive({{"type", "draft"}, {"text", ""}, {"images", QJsonArray{path}}});
         QLabel *thumbs = nullptr;
         for (QLabel *label : chat.findChildren<QLabel *>())
-            if (label->text().contains("<img")) thumbs = label;
-        QVERIFY(thumbs && thumbs->height() >= 56);
+            if (label->text().contains("[Image #1]")) thumbs = label;
+        QVERIFY(thumbs);
         emit thumbs->linkActivated("0");
         auto *view = chat.findChild<QDialog *>("imagePreview");
         QVERIFY(view && view->windowTitle() == "shot one.png");

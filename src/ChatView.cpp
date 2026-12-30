@@ -1987,15 +1987,15 @@ void ChatView::attach(const QStringList &files) {
 }
 
 void ChatView::showAttachments() {
-    QStringList pictures;
+    // As Claude Code writes them; each opens its picture.
+    QStringList pictures, names;
     for (int i = 0; i < m_files.size(); ++i) {
-        const QString source = QUrl::fromLocalFile(m_files[i]).toString(QUrl::FullyEncoded);
-        pictures << QStringLiteral("<a href=\"%1\"><img src=\"%2\" height=\"56\"></a>").arg(i).arg(source);
+        pictures << QStringLiteral("<a href=\"%1\" style=\"color: #4c8dff; text-decoration: none\">[Image #%2]</a>").arg(i).arg(i + 1);
+        names << QStringLiteral("#%1 %2").arg(i + 1).arg(QFileInfo(m_files[i]).fileName().toHtmlEscaped());
     }
-    m_attachments->setText(pictures.join(QStringLiteral("&nbsp;&nbsp;")) + QStringLiteral("&nbsp;&nbsp; <a href=\"clear\" style=\"color: #4c8dff\">remove</a>"));
-    QStringList names;
-    for (const QString &file : std::as_const(m_files)) names << QFileInfo(file).fileName().toHtmlEscaped();
-    m_attachments->setToolTip(QStringLiteral("Click a picture to see it<br>") + names.join(QStringLiteral("<br>")));
+    m_attachments->setText(pictures.join(QStringLiteral("&nbsp; "))
+                           + QStringLiteral("&nbsp;&nbsp; <a href=\"clear\" style=\"color: #4c8dff\">remove</a>"));
+    m_attachments->setToolTip(QStringLiteral("Click to see a picture<br>") + names.join(QStringLiteral("<br>")));
     m_attachments->setVisible(!m_files.isEmpty());
 }
 
