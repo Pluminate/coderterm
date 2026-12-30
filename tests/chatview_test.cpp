@@ -3,6 +3,7 @@
 #include <QMessageBox>
 #include "ChatPane.h"
 #include "ChatView.h"
+#include "CheckStyle.h"
 #include "FilePreview.h"
 #include "TextFont.h"
 #include <QDesktopServices>
@@ -16,6 +17,9 @@
 #include <QTemporaryDir>
 #include <QTextCursor>
 
+#include <QCheckBox>
+#include <QDialog>
+#include <QStyleOptionButton>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QApplication>
@@ -929,6 +933,51 @@ private slots:
         QVERIFY(card->y() > titleTop + 20); // no room beside the buttons: under it
         chat.receive({{"type", "state"}, {"title", "New"}});
         QVERIFY(card->isHidden());
+    }
+
+    void aPastedPictureOpensWhenClicked() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("shot one.png");
+        QImage image(300, 200, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(path));
+        ChatView chat(nullptr, true);
+        chat.resize(900, 700);
+        chat.show();
+        chat.receive({{"type", "draft"}, {"text", ""}, {"images", QJsonArray{path}}});
+        QLabel *thumbs = nullptr;
+        for (QLabel *label : chat.findChildren<QLabel *>())
+            if (label->text().contains("<img")) thumbs = label;
+        QVERIFY(thumbs && thumbs->height() >= 56);
+        emit thumbs->linkActivated("0");
+        auto *view = chat.findChild<QDialog *>("imagePreview");
+        QVERIFY(view && view->windowTitle() == "shot one.png");
+        view->findChild<QPushButton *>()->click();
+        emit thumbs->linkActivated("clear");
+        QVERIFY(thumbs->isHidden());
+    }
+
+    void anUncheckedBoxIsEmpty() {
+        QCheckBox box(QStringLiteral("Never ask again"));
+        auto *style = new CheckStyle(QStringLiteral("Fusion"));
+        style->setParent(&box);
+        box.setStyle(style);
+        box.resize(box.sizeHint());
+        const auto middle = [&box] {
+            QStyleOptionButton option;
+            option.initFrom(&box);
+            const QRect indicator = box.style()->subElementRect(QStyle::SE_CheckBoxIndicator, &option, &box);
+            const QImage shot = box.grab().toImage();
+            const qreal ratio = shot.devicePixelRatio();
+            int blue = 0;
+            for (int x = indicator.left() + 3; x < indicator.right() - 2; ++x)
+                for (int y = indicator.top() + 3; y < indicator.bottom() - 2; ++y)
+                    blue += shot.pixelColor(int(x * ratio), int(y * ratio)) == QColor(0x25, 0x63, 0xeb);
+            return blue;
+        };
+        QCOMPARE(middle(), 0);
+        box.setChecked(true);
+        QVERIFY(middle() > 10);
     }
 
     void whatIsSaidGoesIntoTheBox() {

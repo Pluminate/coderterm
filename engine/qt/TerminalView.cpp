@@ -818,12 +818,17 @@ void TerminalView::pasteClipboard() {
             text = parts.join(QLatin1Char(' '));
         } else if (mimeHasImage(mime)) {
             // If a foreground CLI app (agy, Claude Code, etc.) is running and the OS has the
-            // clipboard tool it expects, forward Ctrl+V so the app reads the clipboard natively.
+            // clipboard tool it expects, forward its paste-image key so it reads the clipboard natively:
+            // Ctrl+V, except on Windows, where Claude Code and others listen for Alt+V.
             // Otherwise (e.g. Linux without xclip/wl-clipboard, or an idle shell), save the
             // clipboard image via Qt to a temp PNG and paste its file path instead.
             if (isBusy() && appCanReadClipboardImage()) {
                 m_scrollOffset = 0;
+#ifdef Q_OS_WIN
+                sendInput(QByteArrayLiteral("\x1bv"));
+#else
                 sendInput(QByteArrayLiteral("\x16"));
+#endif
                 return;
             }
             const QString path = saveMimeImageToTempPng(mime, m_tempTag + QStringLiteral("-paste"));

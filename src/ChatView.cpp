@@ -30,6 +30,7 @@
 #include <QStyle>
 #include <QStyleOptionButton>
 #include <QStylePainter>
+#include <QImageReader>
 #include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -1031,9 +1032,12 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_attachments = new QLabel(m_composer);
     m_attachments->setObjectName(QStringLiteral("muted"));
     m_attachments->setWordWrap(true);
-    connect(m_attachments, &QLabel::linkActivated, this, [this] {
-        m_files.clear();
-        showAttachments();
+    connect(m_attachments, &QLabel::linkActivated, this, [this](const QString &link) {
+        if (link == QLatin1String("clear")) {
+            m_files.clear();
+            return showAttachments();
+        }
+        previewImage(m_files.value(link.toInt()));
     });
     m_attachments->hide();
     composer->addWidget(m_attachments);
@@ -1983,10 +1987,44 @@ void ChatView::attach(const QStringList &files) {
 }
 
 void ChatView::showAttachments() {
+    QStringList pictures;
+    for (int i = 0; i < m_files.size(); ++i) {
+        const QString source = QUrl::fromLocalFile(m_files[i]).toString(QUrl::FullyEncoded);
+        pictures << QStringLiteral("<a href=\"%1\"><img src=\"%2\" height=\"56\"></a>").arg(i).arg(source);
+    }
+    m_attachments->setText(pictures.join(QStringLiteral("&nbsp;&nbsp;")) + QStringLiteral("&nbsp;&nbsp; <a href=\"clear\" style=\"color: #4c8dff\">remove</a>"));
     QStringList names;
     for (const QString &file : std::as_const(m_files)) names << QFileInfo(file).fileName().toHtmlEscaped();
-    m_attachments->setText(QStringLiteral("🖼 %1 &nbsp; <a href=\"clear\">remove</a>").arg(names.join(QStringLiteral(", "))));
+    m_attachments->setToolTip(QStringLiteral("Click a picture to see it<br>") + names.join(QStringLiteral("<br>")));
     m_attachments->setVisible(!m_files.isEmpty());
+}
+
+// The whole picture, over the window; a click or Esc puts it away.
+void ChatView::previewImage(const QString &path) {
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    const QSize size = reader.size();
+    const QSize room = window()->size() * 0.85;
+    if (size.width() > room.width() || size.height() > room.height()) reader.setScaledSize(size.scaled(room, Qt::KeepAspectRatio));
+    const QImage image = reader.read();
+    if (image.isNull()) return;
+    auto *view = new QDialog(this);
+    view->setAttribute(Qt::WA_DeleteOnClose);
+    view->setObjectName(QStringLiteral("imagePreview"));
+    view->setWindowTitle(QFileInfo(path).fileName());
+    auto *layout = new QVBoxLayout(view);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto *picture = new QPushButton(view); // a click on it closes
+    picture->setFlat(true);
+    picture->setAutoDefault(false);
+    picture->setCursor(Qt::PointingHandCursor);
+    picture->setIcon(QIcon(QPixmap::fromImage(image)));
+    picture->setIconSize(image.size());
+    picture->setFixedSize(image.size());
+    picture->setStyleSheet(QStringLiteral("border: none; padding: 0;"));
+    connect(picture, &QPushButton::clicked, view, &QDialog::close);
+    layout->addWidget(picture);
+    view->open();
 }
 
 void ChatView::showCommands() {

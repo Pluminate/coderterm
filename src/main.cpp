@@ -1,3 +1,4 @@
+#include "CheckStyle.h"
 #include "PluminateLink.h"
 #include <QFont>
 #include <QApplication>
@@ -60,6 +61,9 @@ int main(int argc, char **argv) {
     if (scaled) qputenv("QT_SCALE_FACTOR", "1.15");
 #endif
     QApplication app(argc, argv);
+#ifdef Q_OS_WIN
+    app.setStyle(new CheckStyle(QStringLiteral("Fusion")));
+#endif
     qunsetenv("PLUMTERM_NO_AI"); // started from a chat's shell, this is a new terminal of its own
 #ifdef Q_OS_WIN
     if (scaled) qunsetenv("QT_SCALE_FACTOR"); // the shells started here must not inherit it

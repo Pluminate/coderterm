@@ -48,6 +48,9 @@ All notable changes to this project will be documented in this file.
   Click to open it. It needs a `plumcode` that reads them, and `gh`, `glab` or `az`.
 - **Pull, Commit and Push** keep their place while they work: a spinner turns in the button.
 - The pull request's state and failures are shown as coloured badges.
+- **Windows:** Ctrl+V pastes a screenshot into Claude Code and `plumcode`, as Alt+V does.
+- **Windows:** an unchecked box no longer looks checked.
+- **Pasted pictures** show as thumbnails above the box; click one to see it whole.
 - **Voice input**: a microphone beside Send. The words go into the box to check, or Send sends them.
   It needs a `pluminate-ai` that takes voice.
 - **Usages** takes the whole preview, and the same button or Esc closes it.

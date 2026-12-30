@@ -100,6 +100,7 @@ private:
     ChatText *text(const QString &body, bool markdown, const char *name);
     void attach(const QStringList &files);
     void showAttachments();
+    void previewImage(const QString &path);
     void showCommands();
     void pick(const QString &what);
     void showOptions();

@@ -36,6 +36,7 @@ add_subdirectory(engine)
 target_link_libraries(plumterm_engine PUBLIC plumterm_core)
 
 set(TP_SOURCES
+  src/CheckStyle.h
   src/CoreBridge.h
   src/MenuStyle.cpp src/MenuStyle.h
   src/EngineHost.cpp
