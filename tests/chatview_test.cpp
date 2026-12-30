@@ -342,6 +342,36 @@ private slots:
         }
     }
 
+    void aRemovedSessionCanBeUndoneAtTheFootOfTheList() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        QSignalSpy sent(&chat, &ChatView::sent);
+        const auto session = [](const char *id, bool open) {
+            return QJsonObject{{"id", id}, {"title", id}, {"open", open}, {"running", false}};
+        };
+        QJsonObject state{{"type", "state"}, {"session", "a"}, {"sessions", QJsonArray{session("a", true), session("b", false)}}};
+        chat.receive(state);
+        auto *list = chat.findChild<QListWidget *>(QStringLiteral("sessions"));
+        auto *undo = chat.findChild<QPushButton *>(QStringLiteral("undoRemove"));
+        QVERIFY(undo && undo->isHidden());
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, list->visualItemRect(list->item(1)).center()); // History
+        QTRY_COMPARE(list->count(), 3);
+        const QRect row = list->visualItemRect(list->item(2));
+        sent.clear();
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, QPoint(row.right() - 8, row.center().y())); // its ×
+        QCOMPARE(sent.takeFirst().at(0).toJsonObject().value("type").toString(), QStringLiteral("removeSession"));
+        QVERIFY(undo->isHidden()); // not until it is gone
+        state.insert("sessions", QJsonArray{session("a", true)});
+        chat.receive(state);
+        QVERIFY(!undo->isHidden());
+        undo->click();
+        const QJsonObject back = sent.takeFirst().at(0).toJsonObject();
+        QCOMPARE(back.value("type").toString(), QStringLiteral("open"));
+        QCOMPARE(back.value("id").toString(), QStringLiteral("b"));
+        QVERIFY(undo->isHidden());
+    }
+
     void aQueuedMessageCanBeSentAtOnce() {
         ChatView chat(nullptr, true);
         chat.resize(900, 600);

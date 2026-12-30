@@ -88,6 +88,7 @@ private:
     void writePullRequest(); // its two lines, cut to the width it has
     void showState(const QJsonObject &state);
     void showSessions();
+    void dismiss(const QString &id, const QString &title, bool open); // closed, or removed from history
     bool clickCross(QMouseEvent *e);
     void addItem(const QJsonObject &item);
     void addDelta(const QString &text);
@@ -216,5 +217,8 @@ private:
     bool m_running = false;
     bool m_follow = true;
     bool m_wantSidebar = true;
+    QPushButton *m_undo = nullptr; // under the sessions, for a while after one is removed
+    QTimer m_undoFor;
+    QString m_removed;
     QString m_titleText;
 };

@@ -763,7 +763,7 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
         }
         if (item->data(CrossRole).toBool()) { // as the row's ×: not while it is working
             connect(menu.addAction(open ? QStringLiteral("Close") : QStringLiteral("Remove from history")), &QAction::triggered,
-                    this, [this, id, open] { send({{"type", open ? "closeSession" : "removeSession"}, {"id", id}}); });
+                    this, [this, id, open, title = item->text()] { dismiss(id, title, open); });
         }
         if (menu.isEmpty()) return;
         menu.exec(m_sessions->viewport()->mapToGlobal(at));
@@ -781,6 +781,20 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
         if (!m_rename) focusInput(); // the second release of a double-click must not end the edit
     });
     side->addWidget(m_sessions, 1);
+    m_undo = new QPushButton(QStringLiteral("Undo remove"), m_sidebar);
+    m_undo->setObjectName(QStringLiteral("undoRemove"));
+    m_undo->setCursor(Qt::PointingHandCursor);
+    m_undo->hide();
+    side->addWidget(m_undo);
+    m_undoFor.setSingleShot(true);
+    m_undoFor.setInterval(30000);
+    connect(&m_undoFor, &QTimer::timeout, this, [this] { m_removed.clear(); m_undo->hide(); });
+    connect(m_undo, &QPushButton::clicked, this, [this] {
+        send({{"type", "open"}, {"id", m_removed}}); // opening a removed session brings it back
+        m_removed.clear();
+        m_undo->hide();
+        focusInput();
+    });
     root->addWidget(m_sidebar);
 
     auto *main = new QWidget(this);
@@ -1344,8 +1358,10 @@ void ChatView::showSessions() {
     const QStringList words = m_search->text().split(QLatin1Char(' '), Qt::SkipEmptyParts);
     QJsonArray open, history;
     bool working = false;
+    bool gone = !m_removed.isEmpty();
     for (const QJsonValue &v : m_state.value("sessions").toArray()) {
         const QJsonObject s = v.toObject();
+        gone &= s.value("id").toString() != m_removed;
         const bool running = s.value("running").toBool();
         working |= running;
         const QString title = s.value("title").toString().simplified();
@@ -1364,6 +1380,7 @@ void ChatView::showSessions() {
         (isOpen ? open : history).append(QJsonObject{{"id", id}, {"title", title}, {"tip", title + QLatin1Char('\n') + when + says},
             {"running", running}, {"open", isOpen}, {"cross", known && !running}, {"mark", mark}});
     }
+    m_undo->setVisible(gone);
     QJsonArray rows = open;
     if (!history.isEmpty()) {
         const bool expanded = m_historyOpen || !words.isEmpty();
@@ -1462,6 +1479,16 @@ void ChatView::finishRename(bool keep) {
 }
 
 // The × at the end of a row. True when the event was for it.
+void ChatView::dismiss(const QString &id, const QString &title, bool open) {
+    if (!open) {
+        m_removed = id;
+        m_undo->setToolTip(title);
+        m_undo->hide(); // shown once the list comes back without it
+        m_undoFor.start();
+    }
+    send({{"type", open ? "closeSession" : "removeSession"}, {"id", id}});
+}
+
 bool ChatView::clickCross(QMouseEvent *e) {
     if (e->button() != Qt::LeftButton) return false;
     const bool press = e->type() != QEvent::MouseButtonRelease;
@@ -1475,7 +1502,7 @@ bool ChatView::clickCross(QMouseEvent *e) {
     const QString pressed = std::exchange(m_crossed, QString());
     if (pressed.isEmpty()) return false;
     if (onCross && item->data(Qt::UserRole).toString() == pressed)
-        send({{"type", item->data(OpenRole).toBool() ? "closeSession" : "removeSession"}, {"id", pressed}});
+        dismiss(pressed, item->text(), item->data(OpenRole).toBool());
     return true;
 }
 
@@ -2358,8 +2385,8 @@ void ChatView::restyle() {
         "QToolButton#mic { background: transparent; border: 1px solid @edge; border-radius: 16px; padding: 0; }"
         "QToolButton#mic:hover { border-color: @accent; }"
         "QToolButton#mic[recording=\"true\"] { background: #dc2626; border-color: #dc2626; }"
-        "QPushButton#plain, QPushButton#newChat { background: transparent; color: @text; border: 1px solid @edge; border-radius: 7px; padding: 6px 12px; }"
-        "QPushButton#plain:hover, QPushButton#newChat:hover { background: @hover; border-color: @accent; }"
+        "QPushButton#plain, QPushButton#newChat, QPushButton#undoRemove { background: transparent; color: @text; border: 1px solid @edge; border-radius: 7px; padding: 6px 12px; }"
+        "QPushButton#plain:hover, QPushButton#newChat:hover, QPushButton#undoRemove:hover { background: @hover; border-color: @accent; }"
         "QPushButton#file { background: transparent; border: none; border-radius: 6px; color: @text; text-align: left; padding: 4px 6px; font-family: Menlo, Consolas, monospace; font-size: 12px; }"
         "QPushButton#file:hover { background: @hover; }"
         "QPushButton#steps { background: transparent; border: none; border-radius: 6px; color: @muted; text-align: left; padding: 3px 4px; font-size: 12px; }"
