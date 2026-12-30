@@ -6,6 +6,8 @@
 #include <QMouseEvent>
 #include <QFileInfo>
 #include <QImageReader>
+#include <QLineEdit>
+#include <QStyledItemDelegate>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QListWidget>
@@ -63,12 +65,15 @@ public:
 
         m_talk = new ChatActivity();
 
-        // One line per step. Click, drag or Shift+click to select; Cmd+C or the menu copies.
+        // One line per step. Click, drag or Shift+click to select lines; Cmd+C or the menu copies.
+        // A double-click opens a line as text, to select part of it.
         m_activity = new QListWidget();
         m_activity->setObjectName(QStringLiteral("paneTrace"));
         m_activity->setTextElideMode(Qt::ElideRight);
         m_activity->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         m_activity->setSelectionMode(QAbstractItemView::ExtendedSelection);
+        m_activity->setEditTriggers(QAbstractItemView::DoubleClicked);
+        m_activity->setItemDelegate(new LineText(m_activity));
         m_activity->setContextMenuPolicy(Qt::ActionsContextMenu);
         auto *copyAction = new QAction(QStringLiteral("Copy"), m_activity);
         QObject::connect(copyAction, &QAction::triggered, this, [this] { copyTrace(); });
@@ -187,6 +192,7 @@ public:
             for (qsizetype i = from; i < activity.size(); ++i) {
                 auto *item = new QListWidgetItem(activity[i].toString().simplified(), m_activity);
                 item->setToolTip(activity[i].toString());
+                item->setFlags(item->flags() | Qt::ItemIsEditable); // to open as text, never to change
             }
             if (following) m_activity->scrollToBottom();
             else bar->setValue(scrolled);
@@ -217,6 +223,20 @@ protected:
     }
 
 private:
+    // The whole of a line as read-only text in its place.
+    struct LineText : QStyledItemDelegate {
+        using QStyledItemDelegate::QStyledItemDelegate;
+        QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &, const QModelIndex &) const override {
+            auto *text = new QLineEdit(parent);
+            text->setReadOnly(true);
+            return text;
+        }
+        void setEditorData(QWidget *editor, const QModelIndex &index) const override {
+            static_cast<QLineEdit *>(editor)->setText(index.data(Qt::ToolTipRole).toString().simplified());
+        }
+        void setModelData(QWidget *, QAbstractItemModel *, const QModelIndex &) const override {}
+    };
+
     struct Edge : QWidget {
         explicit Edge(ChatPane *p) : QWidget(p), pane(p) { setCursor(Qt::SplitHCursor); }
         void mouseMoveEvent(QMouseEvent *e) override {

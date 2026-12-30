@@ -382,6 +382,28 @@ private slots:
         QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("Run ls\nRun pwd"));
     }
 
+    void partOfATraceLineCanBeCopied() {
+        ChatView chat(nullptr, true);
+        chat.resize(1100, 700);
+        chat.show();
+        chat.receive({{"type", "side"}, {"activity", QJsonArray{"Run git status"}}});
+        for (QToolButton *button : chat.findChildren<QToolButton *>())
+            if (button->accessibleName() == "pane") button->click();
+        auto *tabs = chat.findChild<QTabWidget *>();
+        auto *trace = chat.findChild<QListWidget *>(QStringLiteral("paneTrace"));
+        tabs->setCurrentWidget(trace);
+        QTRY_VERIFY(trace->isVisible());
+        const QPoint at = trace->visualItemRect(trace->item(0)).center();
+        QTest::mouseClick(trace->viewport(), Qt::LeftButton, Qt::NoModifier, at);
+        QTest::mouseDClick(trace->viewport(), Qt::LeftButton, Qt::NoModifier, at);
+        auto *line = trace->findChild<QLineEdit *>();
+        QVERIFY(line && line->isReadOnly());
+        line->setSelection(4, 3);
+        line->copy();
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("git"));
+        QCOMPARE(trace->item(0)->text(), QStringLiteral("Run git status"));
+    }
+
     void thePaneKeepsOneWidthAndCanBeDragged() {
         ChatView chat(nullptr, true);
         chat.setShell([](const QString &, QWidget *parent) { return new QWidget(parent); });
