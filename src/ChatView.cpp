@@ -562,6 +562,34 @@ const char *kHand = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'
                     "a2 2 0 0 1 2.8-2.8L7 15'/></svg>";
 const char *kDot = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='4.5' fill='@COLOR@'/></svg>";
 
+// What is left of a timer, as a pie that empties: it sits at the right of the button it is running out on.
+class Countdown : public QWidget {
+public:
+    Countdown(const QTimer *timer, QWidget *parent) : QWidget(parent), m_timer(timer) {
+        setFixedSize(14, 14);
+        setAttribute(Qt::WA_TransparentForMouseEvents); // a click on it is one on the button
+    }
+
+protected:
+    void showEvent(QShowEvent *) override { m_tick = startTimer(100); }
+    void hideEvent(QHideEvent *) override { killTimer(m_tick); }
+    void timerEvent(QTimerEvent *) override { update(); }
+    void paintEvent(QPaintEvent *) override {
+        const double left = std::max(0, m_timer->remainingTime()) / double(std::max(1, m_timer->interval()));
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(127, 127, 127, 70));
+        painter.drawEllipse(rect());
+        painter.setBrush(QColor(59, 130, 246));
+        painter.drawPie(rect(), 90 * 16, qRound(left * 360 * 16));
+    }
+
+private:
+    const QTimer *m_timer;
+    int m_tick = 0;
+};
+
 // A session row with its ×.
 class SessionDelegate : public QStyledItemDelegate {
 public:
@@ -786,6 +814,10 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_undo->setObjectName(QStringLiteral("undoRemove"));
     m_undo->setCursor(Qt::PointingHandCursor);
     m_undo->hide();
+    auto *atRight = new QHBoxLayout(m_undo);
+    atRight->setContentsMargins(0, 0, 12, 0);
+    atRight->addStretch();
+    atRight->addWidget(new Countdown(&m_undoFor, m_undo));
     side->addWidget(m_undo);
     m_undoFor.setSingleShot(true);
     m_undoFor.setInterval(30000);
