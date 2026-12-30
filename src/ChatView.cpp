@@ -89,6 +89,7 @@ public:
 #endif
         markReferences();
         fit();
+        if (m_copy) m_copy->hide(); // the blocks have moved
     }
     // How wide it would be on one line, for a bubble that hugs a short message.
     int naturalWidth() const {
@@ -100,6 +101,7 @@ public:
 protected:
     void mouseMoveEvent(QMouseEvent *e) override {
         QTextBrowser::mouseMoveEvent(e);
+        if (e->buttons() == Qt::NoButton) offerCopy(e->position().toPoint());
         if (e->buttons() == Qt::NoButton && anchorAt(e->position().toPoint()).isEmpty())
             viewport()->setCursor(targetAt(e->position(), e->modifiers()).text.isEmpty() ? Qt::IBeamCursor : Qt::PointingHandCursor);
     }
@@ -118,6 +120,46 @@ protected:
     }
 
 private:
+    static bool isCode(const QTextBlock &b) {
+        return b.isValid() && (b.blockFormat().hasProperty(QTextFormat::BlockCodeFence)
+                               || b.blockFormat().hasProperty(QTextFormat::BlockCodeLanguage));
+    }
+    // A Copy button in the corner of the code block under the mouse. It takes the lines as they were
+    // written: where the width broke them on screen is not part of them.
+    void offerCopy(const QPoint &at) {
+        QTextBlock block = m_markdown ? cursorForPosition(at).block() : QTextBlock();
+        const auto rect = [this](const QTextBlock &b) { return document()->documentLayout()->blockBoundingRect(b); };
+        if (!isCode(block) || at.y() > rect(block).bottom()) {
+            if (m_copy) m_copy->hide();
+            return;
+        }
+        while (isCode(block.previous())) block = block.previous();
+        if (!m_copy) {
+            m_copy = new QToolButton(viewport());
+            m_copy->setObjectName(QStringLiteral("copyCode"));
+            m_copy->setCursor(Qt::PointingHandCursor);
+            m_copy->setFocusPolicy(Qt::NoFocus);
+            connect(m_copy, &QToolButton::clicked, this, [this] {
+                QStringList lines;
+                for (QTextBlock b = document()->findBlockByNumber(m_copyFrom); isCode(b); b = b.next()) lines << b.text();
+                while (!lines.isEmpty() && lines.last().isEmpty()) lines.removeLast();
+                QApplication::clipboard()->setText(lines.join(QLatin1Char('\n')));
+                m_copy->setText(QStringLiteral("Copied"));
+                placeCopy();
+            });
+        }
+        if (m_copy->isHidden() || m_copyFrom != block.blockNumber()) m_copy->setText(QStringLiteral("Copy"));
+        m_copyFrom = block.blockNumber();
+        placeCopy();
+        m_copy->show();
+    }
+    void placeCopy() {
+        m_copy->adjustSize();
+        const QRectF first = document()->documentLayout()->blockBoundingRect(document()->findBlockByNumber(m_copyFrom));
+        m_copy->move(viewport()->width() - m_copy->width() - 2, qRound(first.top()) + 1);
+    }
+    QToolButton *m_copy = nullptr;
+    int m_copyFrom = 0; // the first line of the block it copies
     struct Target {
         QString text;
         bool name = false; // a class or function to look up, rather than a file
@@ -284,10 +326,6 @@ private:
         for (QTextBlock b = document()->begin(); b.isValid(); b = b.next()) {
             QTextCursor cursor(b);
             QTextBlockFormat format = b.blockFormat();
-            const auto isCode = [](const QTextBlock &x) {
-                return x.isValid() && (x.blockFormat().hasProperty(QTextFormat::BlockCodeFence)
-                                       || x.blockFormat().hasProperty(QTextFormat::BlockCodeLanguage));
-            };
             if (cursor.currentTable()) {
                 QTextTableFormat table = cursor.currentTable()->format();
                 table.setCellPadding(6);
@@ -300,6 +338,7 @@ private:
                 format.setBottomMargin(0);
             } else if (isCode(b)) {
                 format.setBackground(shade);
+                format.setNonBreakableLines(false); // wrapped, or the end of a long command cannot be seen
                 format.setLeftMargin(0);
                 format.setTopMargin(isCode(b.previous()) ? 0 : 8);
                 format.setBottomMargin(isCode(b.next()) ? 0 : 8);
@@ -321,9 +360,14 @@ protected:
         blank.fill(Qt::transparent);
         return blank;
     }
+    void leaveEvent(QEvent *e) override {
+        QTextBrowser::leaveEvent(e);
+        if (m_copy) m_copy->hide();
+    }
     void resizeEvent(QResizeEvent *e) override {
         QTextBrowser::resizeEvent(e);
         fit();
+        if (m_copy) m_copy->hide();
     }
     void changeEvent(QEvent *e) override {
         QTextBrowser::changeEvent(e);
@@ -1800,6 +1844,8 @@ void ChatView::restyle() {
         "QTextBrowser#diff { font-family: Menlo, Consolas, monospace; font-size: 12px; }"
         "QLineEdit#search { background: @field; border: 1px solid @edge; border-radius: 7px; color: @text; font-size: 13px; padding: 5px 6px; }"
         "QLineEdit#search:focus { border-color: @accent; }"
+        "QToolButton#copyCode { background: @field; border: 1px solid @edge; border-radius: 6px; color: @text; font-size: 11px; padding: 2px 8px; }"
+        "QToolButton#copyCode:hover { border-color: @accent; }"
         "QLineEdit#rename { background: @field; border: 1px solid @accent; border-radius: 6px; color: @text; font-size: 13px; padding: 3px 6px; }"
         "QListWidget { background: transparent; border: none; color: @text; font-size: 13px; outline: 0; }"
         "QListWidget::item { padding: 7px 8px; border-radius: 6px; }"

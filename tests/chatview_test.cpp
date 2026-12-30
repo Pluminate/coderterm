@@ -234,6 +234,42 @@ private slots:
         QVERIFY(!editor());
     }
 
+    void codeBlocksWrapAndCopyAsWritten() {
+        ChatView chat(nullptr, true);
+        chat.resize(700, 600);
+        chat.show();
+        const QString command = QStringLiteral("git clone -c core.sshCommand=\"ssh -i ~/.ssh/id -o IdentitiesOnly=yes\" ")
+                                + QStringLiteral("git@github.com:owner/a-very-long-repository-name-that-cannot-fit.git target-folder");
+        const QString code = command + QStringLiteral("\n\n    echo done");
+        chat.receive(item("assistant", QStringLiteral("Clone it:\n\n```sh\n") + code + QStringLiteral("\n```\n\nThen go on.")));
+        QTextBrowser *reply = nullptr;
+        QTRY_VERIFY([&] {
+            for (QTextBrowser *b : chat.findChildren<QTextBrowser *>())
+                if (b->toPlainText().contains("git clone") && b->isVisible()) reply = b;
+            return reply && reply->viewport()->width() > 100;
+        }());
+        QTextBlock block = reply->document()->begin();
+        while (block.isValid() && !block.text().startsWith("git clone")) block = block.next();
+        QVERIFY(block.isValid());
+        QTRY_VERIFY(block.layout()->lineCount() > 1); // wrapped rather than cut off
+        QCOMPARE(block.text(), command);
+
+        const QRectF r = reply->document()->documentLayout()->blockBoundingRect(block);
+        const auto hover = [reply](qreal y) { // QTest::mouseMove moves the real pointer, which need not arrive
+            const QPointF at(20, y);
+            QMouseEvent move(QEvent::MouseMove, at, reply->viewport()->mapToGlobal(at), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(reply->viewport(), &move);
+        };
+        hover(r.center().y());
+        auto *copy = reply->findChild<QToolButton *>(QStringLiteral("copyCode"));
+        QVERIFY(copy && copy->isVisible());
+        copy->click();
+        QCOMPARE(QApplication::clipboard()->text(), code);
+        QCOMPARE(copy->text(), QStringLiteral("Copied"));
+        hover(3); // over the sentence above
+        QVERIFY(!copy->isVisible());
+    }
+
     void historySearchAndCross() {
         ChatView chat(nullptr, true);
         chat.resize(900, 600);
