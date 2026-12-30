@@ -2127,6 +2127,8 @@ void ChatView::askForOption() {
     dialog->setObjectName(QStringLiteral("addOption"));
     dialog->setWindowTitle(QStringLiteral("Add option"));
     auto *layout = new QVBoxLayout(dialog);
+    layout->setContentsMargins(18, 16, 18, 16);
+    layout->setSpacing(8);
     layout->addWidget(new QLabel(QStringLiteral("Name"), dialog));
     auto *name = new QLineEdit(dialog);
     name->setPlaceholderText(QStringLiteral("short-answers"));
@@ -2136,11 +2138,15 @@ void ChatView::askForOption() {
     auto *text = new QPlainTextEdit(dialog);
     text->setMinimumHeight(110);
     text->setTabChangesFocus(true);
+    text->setPlaceholderText(QStringLiteral("Answer in a few sentences, with no preamble."));
     layout->addWidget(text);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, dialog);
     layout->addWidget(buttons);
     QPushButton *save = buttons->button(QDialogButtonBox::Save);
     save->setEnabled(false);
+    save->setObjectName(QStringLiteral("primary"));
+    buttons->button(QDialogButtonBox::Cancel)->setObjectName(QStringLiteral("plain"));
+    for (QAbstractButton *button : buttons->buttons()) button->setIcon({}); // some systems add their own
     const auto check = [name, text, save] {
         save->setEnabled(!name->text().trimmed().isEmpty() && !text->toPlainText().trimmed().isEmpty());
     };
@@ -2152,7 +2158,7 @@ void ChatView::askForOption() {
         send({{"type", "addOption"}, {"name", name->text().simplified().replace(QLatin1Char(' '), QLatin1Char('-'))},
               {"text", text->toPlainText().trimmed()}});
     });
-    dialog->resize(460, 280);
+    dialog->resize(480, 320);
     dialog->open();
 }
 
@@ -2449,6 +2455,12 @@ void ChatView::restyle() {
         "QToolButton:hover { background: @hover; color: @text; }"
         "QPushButton#primary { background: #2563eb; color: #ffffff; border: none; border-radius: 7px; padding: 7px 16px; font-weight: 600; }"
         "QPushButton#primary:hover { background: #1d4ed8; }"
+        "QDialog#addOption { background: @panel; }"
+        "#addOption QLabel { color: @text; font-size: 13px; font-weight: 600; }"
+        "#addOption QLineEdit, #addOption QPlainTextEdit { background: @compose; border: 1px solid @composeEdge; border-radius: 8px; color: @text; font-size: 13px; padding: 7px 9px; selection-background-color: #2563eb; }"
+        "#addOption QLineEdit:focus, #addOption QPlainTextEdit:focus { border-color: @accent; }"
+        "#addOption QPushButton { min-width: 64px; }"
+        "#addOption QPushButton#primary:disabled { background: @hover; color: @muted; }"
         "QPushButton#prCard { background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.45); "
         "border-radius: 8px; padding: 6px 10px; font-size: 12px; }"
         "QPushButton#prCard:hover { background: rgba(59, 130, 246, 0.16); border-color: #3b82f6; }"

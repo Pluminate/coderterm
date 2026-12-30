@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file.
 - pluminate-ai chat: right-click a session to **Close** it, or **Remove from history** one listed there, with **Undo remove** under the list for half a minute, counted down by a small pie.
 - pluminate-ai chat: a download button on each picture in **Media** saves a copy to Downloads.
 ### Changed
+- pluminate-ai chat: **Add option** looks like the rest of the chat, and its instructions box can be seen.
 - pluminate-ai chat: the right pane is open from the start in a wide window, just wide enough for its tab names, and never narrower. A width you dragged is kept.
 - pluminate-ai chat: the large "From …" and "You sent" labels on those pictures are now a small arrow (down or up); hover for who.
 - pluminate-ai chat: the box you type in stands out more from the background, above all in dark mode.
