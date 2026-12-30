@@ -58,6 +58,8 @@ All notable changes to this project will be documented in this file.
 - The chat box has no sideways scrollbar any more, and grows further for long messages.
 - **Windows and Linux:** Shift with the mouse wheel scrolls sideways.
 - Added and removed line counts are green and red, on the changes card and in the Changes list.
+- Code in a reply sits in a rounded box, in bigger type.
+- A range of lines such as `file.kt:37-39` is one link, opening at line 37.
 - **Voice input**: a microphone beside Send. The words go into the box to check, or Send sends them.
   It needs a `pluminate-ai` that takes voice.
 - **Usages** takes the whole preview, and the same button or Esc closes it.

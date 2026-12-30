@@ -79,7 +79,7 @@ private slots:
 
     void aBareFileNameIsFoundInTheProject() {
         FilePreview preview(false);
-        preview.openReference("Use.kt:2", {m_tmp.path()});
+        preview.openReference("Use.kt:2-3", {m_tmp.path()}); // a range opens at its first line
         QTRY_VERIFY(preview.path().endsWith("app/Use.kt"));
         QCOMPARE(preview.line(), 2);
     }

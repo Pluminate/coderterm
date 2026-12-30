@@ -98,6 +98,7 @@ public:
 #else
         if (markdown && !TextFont::chosenFamily.isEmpty()) setCodeFont();
 #endif
+        if (markdown) setBlockFont();
         markReferences();
         fit();
         if (m_copy) m_copy->hide(); // the blocks have moved
@@ -115,6 +116,27 @@ public:
     }
 
 protected:
+    // Each block of code sits in a box of its own, as the diffs do.
+    void paintEvent(QPaintEvent *e) override {
+        if (m_markdown) {
+            QPainter painter(viewport());
+            painter.setRenderHint(QPainter::Antialiasing);
+            const bool dark = palette().color(QPalette::Text).lightness() > 127;
+            painter.setPen(dark ? QColor(255, 255, 255, 40) : QColor(0, 0, 0, 36));
+            painter.setBrush(dark ? QColor(255, 255, 255, 12) : QColor(0, 0, 0, 8));
+            painter.translate(0, -verticalScrollBar()->value());
+            const auto rect = [this](const QTextBlock &b) { return document()->documentLayout()->blockBoundingRect(b); };
+            for (QTextBlock b = document()->begin(); b.isValid(); b = b.next()) {
+                if (!isCode(b) || isCode(b.previous())) continue;
+                QTextBlock last = b;
+                for (QTextBlock next = b.next(); isCode(next); next = next.next())
+                    if (!next.text().isEmpty()) last = next;
+                const qreal top = rect(b).top() - kCodePad, bottom = rect(last).bottom() + kCodePad;
+                painter.drawRoundedRect(QRectF(0.5, top + 0.5, viewport()->width() - 1, bottom - top - 1), 10, 10);
+            }
+        }
+        QTextBrowser::paintEvent(e);
+    }
     void mouseMoveEvent(QMouseEvent *e) override {
         QTextBrowser::mouseMoveEvent(e);
         if (e->buttons() == Qt::NoButton) offerCopy(e->position().toPoint());
@@ -136,6 +158,26 @@ protected:
     }
 
 private:
+    static constexpr int kCodePad = 10; // between the code and its box
+    // A size up from the text around it, so that code under discussion is easy to read.
+    void setBlockFont() {
+        QTextCharFormat font;
+        QStringList families = TextFont::monospace();
+#ifdef Q_OS_WIN
+        if (TextFont::chosenFamily.isEmpty()) families.prepend(QStringLiteral("Cascadia Mono"));
+#endif
+        font.setFontFamilies(families);
+        font.setProperty(QTextFormat::FontPixelSize, TextFont::scaled(14));
+        QTextCursor edit(document());
+        edit.beginEditBlock();
+        for (QTextBlock b = document()->begin(); b.isValid(); b = b.next()) {
+            if (!isCode(b)) continue;
+            edit.setPosition(b.position());
+            edit.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+            edit.mergeCharFormat(font);
+        }
+        edit.endEditBlock();
+    }
     static bool isCode(const QTextBlock &b) {
         return b.isValid() && (b.blockFormat().hasProperty(QTextFormat::BlockCodeFence)
                                || b.blockFormat().hasProperty(QTextFormat::BlockCodeLanguage));
@@ -172,7 +214,7 @@ private:
     void placeCopy() {
         m_copy->adjustSize();
         const QRectF first = document()->documentLayout()->blockBoundingRect(document()->findBlockByNumber(m_copyFrom));
-        m_copy->move(viewport()->width() - m_copy->width() - 2, qRound(first.top()) + 1);
+        m_copy->move(viewport()->width() - m_copy->width() - 6, qRound(first.top()) - kCodePad + 4);
     }
     QToolButton *m_copy = nullptr;
     int m_copyFrom = 0; // the first line of the block it copies
@@ -233,7 +275,7 @@ private:
     static const QRegularExpression &named() {
         static const QRegularExpression re(QStringLiteral(
             "[\\w.~/…-]*[\\w-]\\.(c|h|cc|cpp|hpp|mm|m|kt|kts|java|swift|rs|go|py|rb|js|jsx|ts|tsx|json|yml|yaml|toml|xml|"
-            "gradle|cmake|sh|md|txt|html|css)\\b((?::|#L)\\d+(?::\\d+)?)?"));
+            "gradle|cmake|sh|md|txt|html|css)\\b((?::|#L)\\d+(?::\\d+|[-\u2013]L?\\d+)?)?"));
         return re;
     }
     // A type has two capitals or more with small letters between: InputFieldConfig, not Enter or README.
@@ -319,7 +361,6 @@ private:
 
     // Qt reads Markdown in with next to no space in it.
     void space() {
-        const QColor shade(128, 128, 128, 36); // reads on light and dark alike
         QTextCursor edit(document()); // one layout for all of it
         edit.beginEditBlock();
         // A table right after a code block gets an empty line in its first cell, pushing that heading down.
@@ -353,11 +394,12 @@ private:
                 format.setTopMargin(0);
                 format.setBottomMargin(0);
             } else if (isCode(b)) {
-                format.setBackground(shade);
+                format.clearBackground(); // the box behind it is painted
                 format.setNonBreakableLines(false); // wrapped, or the end of a long command cannot be seen
-                format.setLeftMargin(0);
-                format.setTopMargin(isCode(b.previous()) ? 0 : 8);
-                format.setBottomMargin(isCode(b.next()) ? 0 : 8);
+                format.setLeftMargin(kCodePad + 4);
+                format.setRightMargin(kCodePad + 4);
+                format.setTopMargin(isCode(b.previous()) ? 0 : kCodePad + (b.previous().isValid() ? 8 : 1));
+                format.setBottomMargin(isCode(b.next()) ? 0 : kCodePad + (b.next().isValid() ? 8 : 1));
             } else {
                 format.setTopMargin(format.headingLevel() && b.previous().isValid() ? 10 : 0);
                 format.setBottomMargin(!b.next().isValid() ? 0 : b.textList() && b.next().textList() ? 3 : 9);

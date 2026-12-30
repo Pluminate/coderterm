@@ -397,7 +397,10 @@ void FilePreview::openFile(const QString &path, int line, int column) {
 }
 
 void FilePreview::openReference(const QString &reference, const QStringList &dirs) {
-    if (const FileLink link = findFileLink(reference, 0, dirs); link.isValid()) return openFile(link.filePath, link.line, link.column);
+    // "file.kt:37-39" opens at the first of those lines.
+    static const QRegularExpression lastLine(QStringLiteral("(?<=\\d)[-\u2013]L?\\d+$"));
+    const QString at = QString(reference).remove(lastLine);
+    if (const FileLink link = findFileLink(at, 0, dirs); link.isValid()) return openFile(link.filePath, link.line, link.column);
     // Not where it says: a bare name, or a path cut short. Look for it in the project.
     static const QRegularExpression tail(QStringLiteral("^(?:\\./|…/|\\.\\.\\./)?(.*?)(?:(?::|#L)(\\d+).*)?$"));
     const auto match = tail.match(reference);

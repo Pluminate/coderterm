@@ -936,6 +936,24 @@ private slots:
         QVERIFY(card->isHidden());
     }
 
+    void aRangeOfLinesIsOneLinkAndCodeIsBiggerThanItsText() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        const QString body = QStringLiteral("See `Main.kt:37-39`.\n\n```\nval a = 1\n```");
+        chat.receive({{"type", "reset"}, {"items", QJsonArray{QJsonObject{{"kind", "assistant"}, {"body", body}}}}});
+        QCoreApplication::processEvents();
+        QTextBrowser *reply = nullptr;
+        for (QTextBrowser *browser : chat.findChildren<QTextBrowser *>())
+            if (browser->toPlainText().contains("Main.kt")) reply = browser;
+        QVERIFY(reply);
+        const QTextCursor end = reply->document()->find("-39");
+        QVERIFY(end.charFormat().fontUnderline());
+        const QTextCursor code = reply->document()->find("val a = 1");
+        QCOMPARE(code.charFormat().intProperty(QTextFormat::FontPixelSize), TextFont::scaled(14));
+        QVERIFY(!code.blockFormat().hasProperty(QTextFormat::BackgroundBrush));
+    }
+
     void aPastedPictureIsNamedInTheText() {
         QTemporaryDir dir;
         const auto picture = [&dir](const QString &name) {
