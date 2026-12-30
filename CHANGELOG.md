@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 ### Added
-- pluminate-ai chat: the pull request in the header says how many comments bots (robot) and people (figure) have written, where there is room (needs an up-to-date pluminate-ai).
+- pluminate-ai chat: the pull request in the header says how many comments it has, and how many of them by bots (robot) and people (figure),, where there is room (needs an up-to-date pluminate-ai).
 - pluminate-ai chat: right-click a session to **Close** it, or **Remove from history** one listed there, with **Undo remove** under the list for half a minute, counted down by a small pie.
 - pluminate-ai chat: a download button on each picture in **Media** saves a copy to Downloads.
 ### Changed

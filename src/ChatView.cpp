@@ -904,24 +904,51 @@ protected:
                     : part == "Merged" ? purple : plain,
                 false, state || wrong);
         }
-        // Who has commented: a robot and a person, each with its number. All of it or none.
+        // Comments: a bubble with how many, then (robot | person) with each one's share. All of it or none.
         const QFontMetrics metrics(this->font());
         const int bots = pr.value("bots").toInt(), humans = pr.value("humans").toInt(), icon = 14;
-        const QString dot = QStringLiteral("  ·  ");
-        const auto wide = [&](int n) { return n ? icon + 4 + metrics.horizontalAdvance(QString::number(n)) : 0; };
-        const int need = metrics.horizontalAdvance(dot) + wide(bots) + wide(humans) + (bots && humans ? 10 : 0);
-        if ((!bots && !humans) || x + need > right) return;
+        const int pad = 10, gap = 3, line = 11; // inside the pill, icon to number, and around the divider
+        const QString dot = QStringLiteral("  ·  "), total = QString::number(bots + humans);
+        const auto text = [&](const QString &t) { return metrics.horizontalAdvance(t); };
+        const auto wide = [&](int n) { return n ? icon + gap + text(QString::number(n)) : 0; };
+        const int pill = 2 * pad + icon + gap + text(total) + 5 + text(QStringLiteral("()")) + wide(bots) + wide(humans)
+                         + (bots && humans ? line : 0);
+        if ((!bots && !humans) || x + text(dot) + pill > right) return;
         put(dot, plain);
-        const auto count = [&](int n, const char *shape) {
-            if (!n) return;
-            painter.drawPixmap(x, y + (high - icon) / 2, lineIcon(shape, plain.name().toLatin1(), icon));
-            x += icon + 4;
-            put(QString::number(n), plain);
-            x += 10;
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(plain.red(), plain.green(), plain.blue(), 38));
+        painter.drawRoundedRect(QRectF(x, y - 2, pill, high + 4), (high + 4) / 2.0, (high + 4) / 2.0);
+        painter.setFont(this->font());
+        x += pad;
+        const auto say = [&](const QString &t, const QColor &colour) {
+            painter.setPen(colour);
+            painter.drawText(QRect(x, y, text(t), high), Qt::AlignLeft | Qt::AlignVCenter, t);
+            x += text(t);
         };
-        count(bots, "<rect x='3.5' y='7' width='13' height='10' rx='2.5'/><path d='M10 7V4M7.5 11v1.5M12.5 11v1.5M1.5 11v2M18.5 11v2'/>"
-                    "<circle cx='10' cy='3' r='1'/>");
-        count(humans, "<circle cx='10' cy='6.5' r='3.5'/><path d='M3.5 17.5c0-3.6 2.9-5.8 6.5-5.8s6.5 2.2 6.5 5.8'/>");
+        const auto mark = [&](const char *shape, const QColor &colour) {
+            painter.drawPixmap(x, y + (high - icon) / 2, lineIcon(shape, colour.name().toLatin1(), icon));
+            x += icon + gap;
+        };
+        mark("<path d='M3 5.5A2.5 2.5 0 0 1 5.5 3h9A2.5 2.5 0 0 1 17 5.5v6a2.5 2.5 0 0 1-2.5 2.5H9l-4 3.5V14A2.5 2.5 0 0 1 3 11.5z'/>", blue);
+        say(total, plain);
+        x += 5;
+        say(QStringLiteral("("), plain);
+        if (bots) {
+            mark("<rect x='3.5' y='7' width='13' height='10' rx='2.5'/><path d='M10 7V4M7.5 11v1.5M12.5 11v1.5M1.5 11v2M18.5 11v2'/>"
+                 "<circle cx='10' cy='3' r='1'/>", plain);
+            say(QString::number(bots), plain);
+        }
+        if (bots && humans) {
+            painter.setPen(QPen(QColor(plain.red(), plain.green(), plain.blue(), 130), 1));
+            painter.drawLine(QPointF(x + line / 2 + 0.5, y + 3), QPointF(x + line / 2 + 0.5, y + high - 3));
+            x += line;
+        }
+        if (humans) {
+            mark("<circle cx='10' cy='6.5' r='3.5'/><path d='M3.5 17.5c0-3.6 2.9-5.8 6.5-5.8s6.5 2.2 6.5 5.8'/>", plain);
+            say(QString::number(humans), plain);
+        }
+        say(QStringLiteral(")"), plain);
     }
 
 private:
@@ -2420,7 +2447,7 @@ void ChatView::placePullRequest() {
     const int card = 76 + std::max(metrics.horizontalAdvance(m_prData.value("number").toString() + QLatin1Char(' ')
                                                              + m_prData.value("title").toString()),
                                    metrics.horizontalAdvance(m_prData.value("line").toString())
-                                       + (m_prData.contains("bots") ? 90 : 0));
+                                       + (m_prData.contains("bots") ? 130 : 0));
     // In the middle only if little of it would be cut there, with some slack so that dragging a pane's edge
     // does not make it jump to and fro.
     const bool fits = m_header->width() - taken - title >= std::clamp(card, 240, 520) + (inMiddle ? 0 : 40);
