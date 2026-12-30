@@ -674,13 +674,21 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_sessions->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_sessions, &QListWidget::customContextMenuRequested, this, [this](const QPoint &at) {
         const QListWidgetItem *item = m_sessions->itemAt(at);
-        if (!item || item->data(HeaderRole).toBool() || !m_state.value("rename").toBool()) return;
+        if (!item || item->data(HeaderRole).toBool()) return;
         const QString id = item->data(Qt::UserRole).toString();
+        const bool open = item->data(OpenRole).toBool();
         QMenu menu(this);
-        connect(menu.addAction(QStringLiteral("Rename")), &QAction::triggered, this, [this, id] {
-            for (int i = 0; i < m_sessions->count(); ++i)
-                if (m_sessions->item(i)->data(Qt::UserRole).toString() == id) return renameRow(m_sessions->item(i));
-        });
+        if (m_state.value("rename").toBool()) {
+            connect(menu.addAction(QStringLiteral("Rename")), &QAction::triggered, this, [this, id] {
+                for (int i = 0; i < m_sessions->count(); ++i)
+                    if (m_sessions->item(i)->data(Qt::UserRole).toString() == id) return renameRow(m_sessions->item(i));
+            });
+        }
+        if (item->data(CrossRole).toBool()) { // as the row's ×: not while it is working
+            connect(menu.addAction(open ? QStringLiteral("Close") : QStringLiteral("Remove from history")), &QAction::triggered,
+                    this, [this, id, open] { send({{"type", open ? "closeSession" : "removeSession"}, {"id", id}}); });
+        }
+        if (menu.isEmpty()) return;
         menu.exec(m_sessions->viewport()->mapToGlobal(at));
     });
     connect(m_sessions, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {

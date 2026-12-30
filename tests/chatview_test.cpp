@@ -307,6 +307,36 @@ private slots:
         QCOMPARE(sent.takeFirst().at(0).toJsonObject().value("id").toString(), QStringLiteral("b"));
     }
 
+    void rightClickClosesASessionOrRemovesItFromHistory() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        QSignalSpy sent(&chat, &ChatView::sent);
+        const auto session = [](const char *id, bool open) {
+            return QJsonObject{{"id", id}, {"title", id}, {"open", open}, {"running", false}};
+        };
+        chat.receive({{"type", "state"}, {"session", "a"}, {"rename", true},
+                      {"sessions", QJsonArray{session("a", true), session("b", false)}}});
+        auto *list = chat.findChild<QListWidget *>(QStringLiteral("sessions"));
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, list->visualItemRect(list->item(1)).center()); // History
+        QTRY_COMPARE(list->count(), 3);
+        const std::pair<int, const char *> rows[] = {{0, "closeSession"}, {2, "removeSession"}};
+        for (const auto &[row, type] : rows) {
+            QStringList offered;
+            QTimer::singleShot(100, &chat, [&offered] {
+                auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+                if (!menu) return;
+                for (QAction *action : menu->actions()) offered << action->text();
+                menu->actions().last()->trigger();
+                menu->close();
+            });
+            sent.clear();
+            emit list->customContextMenuRequested(list->visualItemRect(list->item(row)).center());
+            QCOMPARE(offered, (QStringList{"Rename", row ? "Remove from history" : "Close"}));
+            QCOMPARE(sent.takeFirst().at(0).toJsonObject().value("type").toString(), QLatin1String(type));
+        }
+    }
+
     void aQueuedMessageCanBeSentAtOnce() {
         ChatView chat(nullptr, true);
         chat.resize(900, 600);
