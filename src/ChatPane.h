@@ -35,6 +35,64 @@
 
 #include "ChatActivity.h"
 
+// The pictures and films of a session, in as many columns as the pane has room for.
+class MediaGrid : public QListWidget {
+public:
+    MediaGrid() {
+        setViewMode(IconMode);
+        setMovement(Static);
+        setResizeMode(Adjust);
+        setUniformItemSizes(true);
+        setTextElideMode(Qt::ElideMiddle);
+        setVerticalScrollMode(ScrollPerPixel);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    }
+
+    // One size for every tile, saying on the picture which way it went.
+    static QPixmap tile(const QString &path, const QString &by) {
+        QPixmap canvas(400, 300);
+        canvas.fill(QColor(127, 127, 127, 30));
+        QPainter painter(&canvas);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QImageReader reader(path);
+        reader.setAutoTransform(true);
+        if (const QSize size = reader.size(); size.isValid()) {
+            reader.setScaledSize(size.width() > 400 || size.height() > 300 ? size.scaled(400, 300, Qt::KeepAspectRatio) : size);
+            const QImage image = reader.read();
+            painter.drawImage((400 - image.width()) / 2, (300 - image.height()) / 2, image);
+        } else { // a film, or a picture that cannot be read
+            QFont font = painter.font();
+            font.setPixelSize(48);
+            painter.setFont(font);
+            painter.setPen(QColor(127, 127, 127));
+            painter.drawText(canvas.rect(), Qt::AlignCenter, QFileInfo(path).suffix().toUpper());
+        }
+        const bool sent = by == QLatin1String("you");
+        const QString words = sent ? QStringLiteral("↑ You sent") : QStringLiteral("↓ From %1").arg(by);
+        QFont font = painter.font();
+        font.setPixelSize(28);
+        font.setBold(true);
+        painter.setFont(font);
+        const QRectF chip(10, 10, painter.fontMetrics().horizontalAdvance(words) + 28, 44);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(sent ? QColor(37, 99, 235) : QColor(21, 128, 61));
+        painter.drawRoundedRect(chip, 12, 12);
+        painter.setPen(Qt::white);
+        painter.drawText(chip, Qt::AlignCenter, words);
+        return canvas;
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        // A scroll bar's width is left free, so that its coming and going does not reflow the tiles.
+        const int room = width() - 2 * frameWidth() - style()->pixelMetric(QStyle::PM_ScrollBarExtent) - 2;
+        const int cell = room / std::max(1, room / 150);
+        setIconSize(QSize(cell - 12, (cell - 12) * 3 / 4));
+        setGridSize(QSize(cell, iconSize().height() + fontMetrics().height() + 18));
+        QListWidget::resizeEvent(event);
+    }
+};
+
 // What the session has to browse beside its conversation: the files it changed, the media it shared
 // and what its agents did. The program sends it all as one "side" message.
 class ChatPane : public QWidget {
@@ -71,9 +129,8 @@ public:
         QObject::connect(copyPath, &QAction::triggered, this, [this] { copyFile(m_files); });
         m_files->addAction(copyPath);
 
-        m_media = new QListWidget();
+        m_media = new MediaGrid();
         m_media->setObjectName(QStringLiteral("paneMedia"));
-        m_media->setIconSize(QSize(96, 72));
         QObject::connect(m_media, &QListWidget::itemClicked, this, [](QListWidgetItem *item) {
             const QString path = item->data(Qt::UserRole).toString();
             // Only what looks like a picture or a film: opening anything else could run it.
@@ -267,14 +324,10 @@ public:
             for (const QJsonValue &v : media) {
                 const QJsonObject one = v.toObject();
                 const QString path = one.value("path").toString();
-                auto *item = new QListWidgetItem(one.value("name").toString() + QLatin1Char('\n') + one.value("by").toString(), m_media);
+                const QString by = one.value("by").toString();
+                auto *item = new QListWidgetItem(QIcon(MediaGrid::tile(path, by)), one.value("name").toString(), m_media);
                 item->setData(Qt::UserRole, path);
                 item->setToolTip(path);
-                QImageReader reader(path);
-                if (const QSize size = reader.size(); size.isValid()) {
-                    reader.setScaledSize(size.scaled(m_media->iconSize() * 2, Qt::KeepAspectRatio));
-                    item->setIcon(QIcon(QPixmap::fromImage(reader.read())));
-                }
             }
         }
         if (activity != m_activityData) {

@@ -1,6 +1,7 @@
 #include <QScrollBar>
 #include <QToolButton>
 #include <QMessageBox>
+#include "ChatPane.h"
 #include "ChatView.h"
 #include "FilePreview.h"
 #include "TextFont.h"
@@ -788,6 +789,17 @@ private slots:
         QTRY_COMPARE(column->width(), 200);
         QTest::mouseRelease(edge, Qt::LeftButton);
         QCOMPARE(resized.count(), 1);
+    }
+
+    void mediaIsAGridThatFillsThePane() {
+        MediaGrid grid;
+        grid.resize(360, 400);
+        grid.show();
+        QTest::qWait(50);
+        QVERIFY(grid.gridSize().width() * 2 <= 360 && grid.gridSize().width() > 150); // two columns
+        const QImage sent = MediaGrid::tile("clip.mp4", "you").toImage(), got = MediaGrid::tile("clip.mp4", "Claude").toImage();
+        QCOMPARE(sent.pixelColor(16, 30), QColor(37, 99, 235));
+        QCOMPARE(got.pixelColor(16, 30), QColor(21, 128, 61));
     }
 
     void whatIsSaidGoesIntoTheBox() {

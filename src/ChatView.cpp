@@ -2170,6 +2170,7 @@ void ChatView::restyle() {
         "#pane QListWidget { font-size: 12px; }"
         "#pane QListWidget#paneTrace { font-family: Menlo, Consolas, monospace; font-size: 11px; }"
         "#pane QListWidget::item { padding: 4px 6px; }"
+        "#pane QListWidget#paneMedia::item { padding: 4px; border-radius: 8px; }"
         "#turns { background: transparent; }"
         "#paneActivity { background: transparent; }"
         "#turn { background: @back; border: 1px solid @edge; border-radius: 9px; }"

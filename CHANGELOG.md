@@ -35,6 +35,7 @@ All notable changes to this project will be documented in this file.
   are tagged by what was done, newest first, with a button to turn the order round.
 - The preview's file name can be selected and copied, and so can a changed file's path.
 - The chat's sessions column can be dragged a little wider or narrower.
+- **Media** is a grid, and each picture says whether you sent it or an agent did.
 - **Voice input**: a microphone beside Send. The words go into the box to check, or Send sends them.
   It needs a `pluminate-ai` that takes voice.
 - **Usages** takes the whole preview, and the same button or Esc closes it.
