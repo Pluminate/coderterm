@@ -482,7 +482,7 @@ QString diffHtml(const QString &diff, bool dark) {
 
 namespace {
 
-enum SessionRole { RunningRole = Qt::UserRole + 1, HeaderRole, CrossRole, OpenRole, CountRole, ExpandedRole, SpinRole };
+enum SessionRole { RunningRole = Qt::UserRole + 1, HeaderRole, CrossRole, OpenRole, CountRole, ExpandedRole, SpinRole, MarkRole };
 
 // The same stroke as the dropdowns' arrow: points right when folded, down when open.
 void drawChevron(QPainter *painter, const QPointF &center, bool open, const QColor &color) {
@@ -505,6 +505,13 @@ QIcon chevronIcon(bool open) {
     painter.end();
     return QIcon(pixmap);
 }
+
+// Beside a session: an open hand when it needs an answer, a dot when it has finished.
+const char *kHand = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='@COLOR@' stroke-width='2.2' "
+                    "stroke-linecap='round' stroke-linejoin='round'><path d='M18 11V6a2 2 0 0 0-4 0v5'/><path d='M14 10V4a2 2 0 0 0-4 0v2'/>"
+                    "<path d='M10 10.5V6a2 2 0 0 0-4 0v8'/><path d='M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-6-2.3l-3.6-3.6"
+                    "a2 2 0 0 1 2.8-2.8L7 15'/></svg>";
+const char *kDot = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='4.5' fill='@COLOR@'/></svg>";
 
 // A session row with its ×.
 class SessionDelegate : public QStyledItemDelegate {
@@ -546,7 +553,8 @@ public:
         QStyleOptionViewItem o = option;
         initStyleOption(&o, index);
         const bool cross = index.data(CrossRole).toBool();
-        const QPixmap spinner = index.data(RunningRole).toBool() ? index.data(SpinRole).value<QPixmap>() : QPixmap();
+        // A spinner while it works; otherwise what it wants you to know.
+        const QPixmap spinner = index.data(index.data(RunningRole).toBool() ? SpinRole : MarkRole).value<QPixmap>();
         QStyle *style = o.widget->style();
         if (cross || !spinner.isNull()) { // cut the title short of them
             const int room = style->subElementRect(QStyle::SE_ItemViewItemText, &o, o.widget).width()
@@ -1040,8 +1048,14 @@ void ChatView::showSessions() {
         const bool known = s.contains("open"), isOpen = !known || s.value("open").toBool();
         const QString when = QDateTime::fromMSecsSinceEpoch(qint64(s.value("updated").toDouble())).toString(QStringLiteral("d MMM, HH:mm"));
         const QString id = s.value("id").toString();
-        (isOpen ? open : history).append(QJsonObject{{"id", id}, {"title", title}, {"tip", title + QLatin1Char('\n') + when},
-            {"running", running}, {"open", isOpen}, {"cross", known && !running}});
+        const QString mark = s.value("waiting").toBool() ? QStringLiteral("waiting")
+                             : s.value("done").toBool()  ? QStringLiteral("done")
+                                                         : QString();
+        const QString says = mark == QLatin1String("waiting") ? QStringLiteral("\nNeeds your reply")
+                             : mark == QLatin1String("done")  ? QStringLiteral("\nFinished")
+                                                              : QString();
+        (isOpen ? open : history).append(QJsonObject{{"id", id}, {"title", title}, {"tip", title + QLatin1Char('\n') + when + says},
+            {"running", running}, {"open", isOpen}, {"cross", known && !running}, {"mark", mark}});
     }
     QJsonArray rows = open;
     if (!history.isEmpty()) {
@@ -1066,6 +1080,11 @@ void ChatView::showSessions() {
             item->setData(RunningRole, row.value("running").toBool());
             item->setData(HeaderRole, row.value("header").toBool());
             item->setData(CrossRole, row.value("cross").toBool());
+            if (const QString mark = row.value("mark").toString(); !mark.isEmpty()) {
+                const bool waiting = mark == QLatin1String("waiting");
+                item->setData(MarkRole, MenuStyle::makeIcon(waiting ? kHand : kDot, m_dark, waiting ? "#f59e0b" : "#22c55e")
+                                            .pixmap(QSize(14, 14), devicePixelRatioF()));
+            }
             item->setData(OpenRole, row.value("open").toBool());
             item->setData(CountRole, row.value("count").toInt());
             item->setData(ExpandedRole, row.value("expanded").toBool());

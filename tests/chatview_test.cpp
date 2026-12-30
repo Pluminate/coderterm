@@ -327,6 +327,30 @@ private slots:
         QCOMPARE(message.value("id").toInt(), 7);
     }
 
+    void sessionsSayWhatTheyNeed() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        const auto session = [](const char *id, const char *key) {
+            return QJsonObject{{"id", id}, {"title", id}, {"open", true}, {"running", false}, {key, true}};
+        };
+        chat.receive({{"type", "state"}, {"sessions", QJsonArray{session("asks", "waiting"), session("ready", "done"), session("quiet", "open")}}});
+        auto *list = chat.findChild<QListWidget *>(QStringLiteral("sessions"));
+        QCOMPARE(list->count(), 3);
+        QVERIFY(list->item(0)->toolTip().contains("Needs your reply"));
+        QVERIFY(list->item(1)->toolTip().contains("Finished"));
+        const auto marked = [list](int row) { // whatever role holds it, a picture or nothing
+            for (int role = Qt::UserRole + 1; role < Qt::UserRole + 20; ++role)
+                if (list->item(row)->data(role).canConvert<QPixmap>() && !list->item(row)->data(role).value<QPixmap>().isNull()) return true;
+            return false;
+        };
+        QVERIFY(marked(0) && marked(1) && !marked(2));
+        if (const QString shot = qEnvironmentVariable("CHAT_SHOT"); !shot.isEmpty()) {
+            QTest::qWait(200);
+            chat.grab().copy(0, 0, 230, 200).save(shot);
+        }
+    }
+
     void historySearchAndCross() {
         ChatView chat(nullptr, true);
         chat.resize(900, 600);
