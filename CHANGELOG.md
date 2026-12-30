@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ---
 
 ## [Unreleased]
+- pluminate-ai chat: a rejected push that names one of your commands has a button to run it (needs an up-to-date pluminate-ai).
 - pluminate-ai chat: an orange hand marks a session that needs your reply, a green dot one that finished while you were in another (needs an up-to-date pluminate-ai).
 - pluminate-ai chat: **Send now** on a queued message stops the run and sends it (needs an up-to-date pluminate-ai); the queued row is no wider than its contents.
 - pluminate-ai chat: rename a session by double-clicking it in the list or its title at the top (needs an up-to-date pluminate-ai).

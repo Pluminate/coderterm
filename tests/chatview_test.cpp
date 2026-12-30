@@ -351,6 +351,23 @@ private slots:
         }
     }
 
+    void aFailureOffersTheCommandItAsksFor() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        QSignalSpy sent(&chat, &ChatView::sent);
+        chat.receive({{"type", "item"}, {"item", QJsonObject{{"kind", "error"}, {"title", "Git"}, {"body", "Push blocked."},
+                                                             {"command", "/check-push"}}}});
+        QPushButton *run = nullptr;
+        for (QPushButton *b : chat.findChildren<QPushButton *>())
+            if (b->text() == QLatin1String("Run /check-push")) run = b;
+        QVERIFY(run);
+        run->click();
+        const QJsonObject message = sent.takeFirst().at(0).toJsonObject();
+        QCOMPARE(message.value("type").toString(), QStringLiteral("send"));
+        QCOMPARE(message.value("text").toString(), QStringLiteral("/check-push"));
+    }
+
     void historySearchAndCross() {
         ChatView chat(nullptr, true);
         chat.resize(900, 600);
