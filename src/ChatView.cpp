@@ -1,4 +1,5 @@
 #include "ChatView.h"
+#include "Busy.h"
 #include "ChatPane.h"
 #include "ComboBox.h"
 
@@ -27,6 +28,8 @@
 #include <QMessageBox>
 #include <QSvgRenderer>
 #include <QStyle>
+#include <QStyleOptionButton>
+#include <QStylePainter>
 #include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -625,6 +628,80 @@ public:
 
 } // namespace
 
+namespace {
+
+// The pull request's two lines, each part in the colour of what it says. The button's own text, the same
+// words cut to fit, is what a screen reader hears.
+class PullRequestCard : public QPushButton {
+public:
+    PullRequestCard(const bool &dark, QWidget *parent) : QPushButton(parent), m_dark(dark) {}
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QStylePainter painter(this);
+        QStyleOptionButton frame;
+        initStyleOption(&frame);
+        frame.text.clear();
+        painter.drawControl(QStyle::CE_PushButton, frame);
+
+        const QColor green(m_dark ? "#4ade80" : "#15803d"), red(m_dark ? "#f87171" : "#dc2626"),
+            amber(m_dark ? "#fbbf24" : "#b45309"), purple(m_dark ? "#c084fc" : "#7e22ce"),
+            blue(m_dark ? "#93c5fd" : "#1d4ed8"), plain(m_dark ? "#9aa1ad" : "#5f6773");
+        const QVariantMap pr = property("pr").toMap();
+        const int left = 12, right = width() - 12, high = fontMetrics().height();
+        int x = left, y = (height() - 2 * high) / 2 - 1;
+        // Draws what fits, and says whether anything is left to draw after it.
+        // A badge is the same colour, faint, in a rounded box behind the words.
+        const auto put = [&](const QString &text, const QColor &colour, bool bold = false, bool badge = false) {
+            const int pad = badge ? 7 : 0;
+            if (x + 2 * pad >= right) return;
+            QFont font = this->font();
+            font.setBold(bold);
+            const QFontMetrics metrics(font);
+            const QString cut = metrics.elidedText(text, Qt::ElideRight, right - x - 2 * pad);
+            if (badge) {
+                QColor fill = colour;
+                fill.setAlpha(m_dark ? 48 : 30);
+                painter.setRenderHint(QPainter::Antialiasing);
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(fill);
+                painter.drawRoundedRect(QRectF(x, y, metrics.horizontalAdvance(cut) + 2 * pad, high), high / 2.0, high / 2.0);
+            }
+            painter.setFont(font);
+            painter.setPen(colour);
+            painter.drawText(QRect(x + pad, y, right - x - pad, high), Qt::AlignLeft | Qt::AlignVCenter, cut);
+            x = cut == text ? x + metrics.horizontalAdvance(text) + 2 * pad : right;
+        };
+        put(pr.value("number").toString() + QStringLiteral("  "), blue, true);
+        put(pr.value("title").toString().simplified(), blue, true);
+
+        x = left;
+        y += high + 3;
+        static const QRegularExpression size(QStringLiteral("^(\\+\\d+) (−\\d+)$"));
+        const QStringList parts = pr.value("line").toString().split(QStringLiteral("  ·  "), Qt::SkipEmptyParts);
+        for (const QString &part : parts) {
+            if (x > left) put(QStringLiteral("  ·  "), plain);
+            if (const auto changed = size.match(part); changed.hasMatch()) {
+                put(changed.captured(1) + QLatin1Char(' '), green);
+                put(changed.captured(2), red);
+                continue;
+            }
+            const bool state = part == "Open" || part == "Draft" || part == "Merged" || part == "Closed";
+            const bool wrong = part == "Changes requested" || part.contains(" failed: ");
+            put(part, part == "Open" || part == "Approved" || part == "checks passed" ? green
+                    : part == "Closed" || wrong ? red
+                    : part == "checks running" || part == "Review required" ? amber
+                    : part == "Merged" ? purple : plain,
+                false, state || wrong);
+        }
+    }
+
+private:
+    const bool &m_dark;
+};
+
+} // namespace
+
 ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(parent), m_socket(socket), m_dark(dark) {
     setObjectName(QStringLiteral("chat"));
     setMinimumWidth(320); // or the side columns would hold it wide, and they could never fold away
@@ -770,7 +847,7 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
         titles->addWidget(label);
     }
     top->addLayout(titles, 1);
-    m_pr = new QPushButton(header);
+    m_pr = new PullRequestCard(m_dark, header);
     m_pr->setObjectName(QStringLiteral("prCard"));
     m_pr->setCursor(Qt::PointingHandCursor);
     m_pr->setFocusPolicy(Qt::NoFocus);
@@ -1471,8 +1548,11 @@ void ChatView::showGit() {
     for (QPushButton *button : {m_pull, m_commit, m_push}) {
         button->setEnabled(action.isEmpty());
     }
-    m_pull->setText(action == QLatin1String("pull") ? QStringLiteral("Pulling…") : QStringLiteral("Pull"));
-    m_push->setText(action == QLatin1String("push") ? QStringLiteral("Pushing…") : QStringLiteral("Push"));
+    // In place, so nothing beside them moves.
+    Busy::set(m_pull, action == QLatin1String("pull"));
+    Busy::set(m_commit, action == QLatin1String("commit"));
+    Busy::set(m_push, action == QLatin1String("push"));
+    Busy::set(m_gitMenu, !action.isEmpty()); // stands for all three in a narrow header
     for (QPushButton *button : {m_pull, m_push}) button->setToolTip(git.value("text").toString());
     layoutForWidth();
 }
@@ -2008,15 +2088,12 @@ void ChatView::selectAll() {
 
 void ChatView::showPullRequest(const QJsonObject &pr) {
     m_prData = pr;
+    m_pr->setProperty("pr", pr.toVariantMap());
     m_pr->setVisible(!pr.isEmpty());
     // Its title and branches are other people's text: never read as markup.
     m_pr->setToolTip(QStringLiteral("<p style='white-space:pre-wrap'>%1</p>")
                          .arg(pr.value("detail").toString().toHtmlEscaped()));
-    if (m_pr->property("bad").toBool() != pr.value("bad").toBool()) {
-        m_pr->setProperty("bad", pr.value("bad").toBool());
-        m_pr->style()->unpolish(m_pr);
-        m_pr->style()->polish(m_pr);
-    }
+    m_pr->update();
     placePullRequest();
     writePullRequest();
 }
@@ -2031,7 +2108,7 @@ void ChatView::placePullRequest() {
                                              m_project->fontMetrics().horizontalAdvance(m_project->text())));
     const bool inMiddle = m_headerTop->indexOf(m_pr) >= 0;
     const QFontMetrics metrics = m_pr->fontMetrics();
-    const int card = 24 + std::max(metrics.horizontalAdvance(m_prData.value("number").toString() + QLatin1Char(' ')
+    const int card = 52 + std::max(metrics.horizontalAdvance(m_prData.value("number").toString() + QLatin1Char(' ')
                                                              + m_prData.value("title").toString()),
                                    metrics.horizontalAdvance(m_prData.value("line").toString()));
     // In the middle only if little of it would be cut there, with some slack so that dragging a pane's edge
@@ -2275,10 +2352,9 @@ void ChatView::restyle() {
         "QToolButton:hover { background: @hover; color: @text; }"
         "QPushButton#primary { background: #2563eb; color: #ffffff; border: none; border-radius: 7px; padding: 7px 16px; font-weight: 600; }"
         "QPushButton#primary:hover { background: #1d4ed8; }"
-        "QPushButton#prCard { background: transparent; border: 1px solid @edge; border-radius: 8px; color: @text; "
-        "text-align: left; padding: 4px 10px; font-size: 12px; }"
-        "QPushButton#prCard:hover { border-color: @accent; }"
-        "QPushButton#prCard[bad=\"true\"] { border-color: #dc2626; }"
+        "QPushButton#prCard { background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.45); "
+        "border-radius: 8px; padding: 6px 10px; font-size: 12px; }"
+        "QPushButton#prCard:hover { background: rgba(59, 130, 246, 0.16); border-color: #3b82f6; }"
         "QToolButton#mic { background: transparent; border: 1px solid @edge; border-radius: 16px; padding: 0; }"
         "QToolButton#mic:hover { border-color: @accent; }"
         "QToolButton#mic[recording=\"true\"] { background: #dc2626; border-color: #dc2626; }"

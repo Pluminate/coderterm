@@ -136,7 +136,12 @@ private slots:
         QCOMPARE(commit.takeFirst().at(0).toString(), QStringLiteral("/tmp/p"));
         chat.receive({{"type", "state"}, {"git", QJsonObject{{"folder", "/tmp/p"}, {"action", "push"}}}});
         QVERIFY(!button("commit")->isEnabled());
-        QCOMPARE(button("push")->text(), QStringLiteral("Pushing…"));
+        const int width = button("push")->sizeHint().width();
+        QVERIFY(button("push")->findChild<QWidget *>("spinner")); // turning, at the size it had
+        QVERIFY(!button("pull")->findChild<QWidget *>("spinner"));
+        chat.receive({{"type", "state"}, {"git", QJsonObject{{"folder", "/tmp/p"}, {"action", ""}}}});
+        QVERIFY(!button("push")->findChild<QWidget *>("spinner") && button("push")->isEnabled());
+        QCOMPARE(button("push")->sizeHint().width(), width);
     }
 
     void workingSessionsSpin() {

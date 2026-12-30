@@ -1,4 +1,5 @@
 #include "CommitDialog.h"
+#include "Busy.h"
 #include <QDialogButtonBox>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -165,7 +166,7 @@ void CommitDialog::generateAiMessage() {
     }
 
     m_aiBtn->setEnabled(false);
-    m_aiBtn->setText(QStringLiteral("✨ Generating…"));
+    Busy::set(m_aiBtn, true, QColor(0xf1, 0xc4, 0x0f));
 
     const QString cwd = m_cwd;
     const QString filesJson = QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(files)).toJson(QJsonDocument::Compact));
@@ -176,7 +177,7 @@ void CommitDialog::generateAiMessage() {
         QMetaObject::invokeMethod(qApp, [self, res] {
             if (!self) return;
             self->m_aiBtn->setEnabled(true);
-            self->m_aiBtn->setText(QStringLiteral("✨ Generate with AI"));
+            Busy::set(self->m_aiBtn, false);
             if (res.value(QStringLiteral("success")).toBool()) {
                 self->m_msgEdit->setPlainText(res.value(QStringLiteral("message")).toString());
             } else {
@@ -206,7 +207,7 @@ void CommitDialog::doCommit() {
     }
 
     m_commitBtn->setEnabled(false);
-    m_commitBtn->setText(QStringLiteral("Committing…"));
+    Busy::set(m_commitBtn, true, Qt::white);
 
     const QString cwd = m_cwd;
     const QString filesJson = QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(files)).toJson(QJsonDocument::Compact));
@@ -219,7 +220,7 @@ void CommitDialog::doCommit() {
         QMetaObject::invokeMethod(qApp, [self, res] {
             if (!self) return;
             self->m_commitBtn->setEnabled(true);
-            self->m_commitBtn->setText(self->m_pushCheck->isChecked() ? QStringLiteral("Commit & Push") : QStringLiteral("Commit"));
+            Busy::set(self->m_commitBtn, false);
 
             if (res.value(QStringLiteral("success")).toBool()) {
                 if (res.contains(QStringLiteral("pushError"))) {
