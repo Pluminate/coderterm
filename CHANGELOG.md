@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ---
 
 ## [Unreleased]
+- pluminate-ai chat: when Claude needs your approval for a command, it is shown with **Allow** and **Deny** instead of being refused (needs an up-to-date pluminate-ai).
 - Terminals keep their colors when PlumTerm was started by an agent or an installer that had switched them off.
 - pluminate-ai chat: a short message of yours no longer wraps inside a bubble with room to spare.
 - pluminate-ai chat: a rejected push that names one of your commands has a button to run it (needs an up-to-date pluminate-ai).

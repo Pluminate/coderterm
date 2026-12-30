@@ -388,6 +388,29 @@ private slots:
         TextFont::set({}, 0);
     }
 
+    void anApprovalShowsTheCommandAndAnswersThatRequest() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        QSignalSpy sent(&chat, &ChatView::sent);
+        chat.receive({{"type", "ask"}, {"id", "r1"}, {"question", "Claude asks to use Bash"}, {"detail", "git push"},
+                      {"yes", "Allow"}, {"no", "Deny"}});
+        auto *detail = chat.findChild<QTextEdit *>(QStringLiteral("askDetail"));
+        QVERIFY(detail && detail->isVisible());
+        QCOMPARE(detail->toPlainText(), QStringLiteral("git push"));
+        QPushButton *allow = nullptr;
+        for (QPushButton *b : chat.findChildren<QPushButton *>())
+            if (b->text() == QLatin1String("Allow")) allow = b;
+        QVERIFY(allow);
+        allow->click();
+        const QJsonObject message = sent.takeFirst().at(0).toJsonObject();
+        QVERIFY(message.value("yes").toBool());
+        QCOMPARE(message.value("id").toString(), QStringLiteral("r1"));
+        chat.receive({{"type", "ask"}, {"id", "r2"}, {"question", "Again"}});
+        chat.receive({{"type", "ask"}, {"question", ""}});
+        QVERIFY(!allow->isVisible());
+    }
+
     void historySearchAndCross() {
         ChatView chat(nullptr, true);
         chat.resize(900, 600);

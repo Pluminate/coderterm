@@ -864,18 +864,30 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
 
     m_ask = new QFrame(below);
     m_ask->setObjectName(QStringLiteral("card"));
-    auto *ask = new QHBoxLayout(m_ask);
+    auto *asking = new QVBoxLayout(m_ask);
     m_question = new QLabel(m_ask);
     m_question->setWordWrap(true);
     m_question->setTextFormat(Qt::PlainText);
-    ask->addWidget(m_question, 1);
+    asking->addWidget(m_question);
+    m_askDetail = new QTextEdit(m_ask);
+    m_askDetail->setObjectName(QStringLiteral("askDetail"));
+    m_askDetail->setReadOnly(true);
+    m_askDetail->setMaximumHeight(120); // it scrolls: all of it can be read before saying yes
+    asking->addWidget(m_askDetail);
+    auto *ask = new QHBoxLayout();
+    ask->addStretch(1);
+    asking->addLayout(ask);
     for (const bool yes : {false, true}) {
-        auto *button = new QPushButton(yes ? QStringLiteral("Run") : QStringLiteral("Cancel"), m_ask);
+        auto *button = new QPushButton(m_ask);
+        (yes ? m_askYes : m_askNo) = button;
         button->setObjectName(yes ? QStringLiteral("primary") : QStringLiteral("plain"));
+        button->setAutoDefault(false);
         connect(button, &QPushButton::clicked, this, [this, yes] {
             m_ask->hide();
             m_statusBar->setVisible(m_running);
-            send({{"type", "answer"}, {"yes", yes}});
+            QJsonObject reply{{"type", "answer"}, {"yes", yes}};
+            if (!m_askId.isEmpty()) reply.insert("id", m_askId); // that request and no other
+            send(reply);
         });
         ask->addWidget(button);
     }
@@ -1174,7 +1186,18 @@ void ChatView::receive(const QJsonObject &message) {
     } else if (type == QLatin1String("delta")) {
         addDelta(message.value("text").toString());
     } else if (type == QLatin1String("ask")) {
-        m_question->setText(message.value("question").toString());
+        const QString question = message.value("question").toString(), detail = message.value("detail").toString();
+        if (question.isEmpty()) { // taken away
+            m_ask->hide();
+            m_statusBar->setVisible(m_running);
+            return;
+        }
+        m_askId = message.value("id").toString();
+        m_question->setText(question);
+        m_askDetail->setPlainText(detail);
+        m_askDetail->setVisible(!detail.isEmpty());
+        m_askYes->setText(message.value("yes").toString(QStringLiteral("Run")));
+        m_askNo->setText(message.value("no").toString(QStringLiteral("Cancel")));
         m_ask->show();
         m_statusBar->hide(); // nothing runs until it is answered
         emit attentionRequested();
@@ -2105,6 +2128,7 @@ void ChatView::restyle() {
         "QPushButton#earlier:hover { border-color: @accent; color: @text; }"
         "QToolButton#copyCode { background: @field; border: 1px solid @edge; border-radius: 6px; color: @text; font-size: 11px; padding: 2px 8px; }"
         "QToolButton#copyCode:hover { border-color: @accent; }"
+        "QTextEdit#askDetail { background: @field; border: 1px solid @edge; border-radius: 6px; color: @text; font-family: Menlo, Consolas, monospace; font-size: 12px; }"
         "QLineEdit#rename { background: @field; border: 1px solid @accent; border-radius: 6px; color: @text; font-size: 13px; padding: 3px 6px; }"
         "QListWidget { background: transparent; border: none; color: @text; font-size: 13px; outline: 0; }"
         "QListWidget::item { padding: 7px 8px; border-radius: 6px; }"

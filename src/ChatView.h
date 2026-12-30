@@ -19,6 +19,8 @@ class QListWidget;
 class QListWidgetItem;
 class QLocalSocket;
 class QMouseEvent;
+class QPlainTextEdit;
+class QTextEdit;
 class QPushButton;
 class QScrollArea;
 class QToolButton;
@@ -177,6 +179,9 @@ private:
     QVBoxLayout *m_queued = nullptr; // prompts waiting their turn
     QFrame *m_ask = nullptr;
     QLabel *m_question = nullptr;
+    QTextEdit *m_askDetail = nullptr;   // the whole command being asked about
+    QPushButton *m_askYes = nullptr, *m_askNo = nullptr;
+    QString m_askId;
     QListWidget *m_commands = nullptr;
     QFrame *m_composer = nullptr;
     QLabel *m_attachments = nullptr;

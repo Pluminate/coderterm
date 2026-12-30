@@ -50,5 +50,5 @@ void ChatHost::greet(QLocalSocket *socket) {
         socket->abort();
         return;
     }
-    socket->write("{\"type\":\"welcome\",\"v\":1,\"queue\":true}\n");
+    socket->write("{\"type\":\"welcome\",\"v\":1,\"queue\":true,\"ask\":true}\n");
 }
