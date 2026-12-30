@@ -368,6 +368,26 @@ private slots:
         QCOMPARE(message.value("text").toString(), QStringLiteral("/check-push"));
     }
 
+    void aShortMessageStaysOnOneLine() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        TextFont::set({}, 20); // larger than the system's, which the bubble must not be measured with
+        chat.applyFont();
+        chat.receive(item("user", "then update the PR description"));
+        auto *message = chat.findChild<QTextBrowser *>(QStringLiteral("user"));
+        QVERIFY(message);
+        QTRY_VERIFY(message->viewport()->width() > 100);
+        QTest::qWait(50);
+        const auto lines = [message] { return message->document()->begin().layout()->lineCount(); };
+        QCOMPARE(lines(), 1);
+        TextFont::set({}, 24); // and it follows a change made afterwards
+        chat.applyFont();
+        QTRY_COMPARE(message->fontInfo().pixelSize(), 24);
+        QTRY_COMPARE(lines(), 1);
+        TextFont::set({}, 0);
+    }
+
     void historySearchAndCross() {
         ChatView chat(nullptr, true);
         chat.resize(900, 600);

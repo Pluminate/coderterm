@@ -97,6 +97,11 @@ public:
         for (const QString &line : toPlainText().split(QLatin1Char('\n'))) widest = qMax(widest, fontMetrics().horizontalAdvance(line));
         return widest + 6;
     }
+    // Your own message's bubble is as wide as its text, measured in the font it is drawn in: only known once
+    // the style sheet has reached it, and again when the font changes.
+    void hug() {
+        if (objectName() == QLatin1String("user") && parentWidget()) parentWidget()->setMaximumWidth(qMin(620, naturalWidth() + 30));
+    }
 
 protected:
     void mouseMoveEvent(QMouseEvent *e) override {
@@ -371,7 +376,10 @@ protected:
     }
     void changeEvent(QEvent *e) override {
         QTextBrowser::changeEvent(e);
-        if (e->type() == QEvent::FontChange || e->type() == QEvent::StyleChange) fit();
+        if (e->type() == QEvent::FontChange || e->type() == QEvent::StyleChange) {
+            hug();
+            fit();
+        }
     }
     void wheelEvent(QWheelEvent *e) override { e->ignore(); } // the transcript scrolls
 
@@ -1535,11 +1543,12 @@ void ChatView::addItem(const QJsonObject &item) {
         inner->setContentsMargins(12, 8, 12, 8);
         ChatText *view = text(body, false, "user");
         inner->addWidget(view);
-        bubble->setMaximumWidth(qMin(620, view->naturalWidth() + 30));
         bubble->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         layout->addStretch(1);
         layout->addWidget(bubble, 4);
         append(row);
+        view->ensurePolished(); // now that it is in the chat
+        view->hug();
         m_follow = true;
         m_exchanges.append({body, {}, {}, row});
         m_talkTimer.start();
