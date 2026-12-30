@@ -1592,14 +1592,6 @@ void ChatView::addItem(const QJsonObject &item) {
         auto *layout = new QVBoxLayout(card);
         layout->addWidget(label(title, "cardTitle"));
         if (!body.isEmpty()) layout->addWidget(text(body, false, "cardBody"));
-        // What the failure asks for, such as a command to run before pushing again.
-        if (const QString command = item.value("command").toString(); command.startsWith(QLatin1Char('/'))) {
-            auto *run = new QPushButton(QStringLiteral("Run %1").arg(command), card);
-            run->setObjectName(QStringLiteral("primary"));
-            run->setCursor(Qt::PointingHandCursor);
-            connect(run, &QPushButton::clicked, this, [this, command] { send({{"type", "send"}, {"text", command}}); });
-            layout->addWidget(run, 0, Qt::AlignLeft);
-        }
         append(card);
         if (kind == QLatin1String("error") && !m_exchanges.isEmpty()) {
             m_exchanges.last().newBlock = true;
