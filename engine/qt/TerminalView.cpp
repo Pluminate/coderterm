@@ -178,6 +178,9 @@ TerminalView::TerminalView(bool dark, QWidget *parent) : QWidget(parent), m_dark
     });
     m_screen.setNotifyCallback([this] { emit attentionRequested(); });
 
+    m_suggestTimer.setSingleShot(true);
+    m_suggestTimer.setInterval(30);
+    connect(&m_suggestTimer, &QTimer::timeout, this, &TerminalView::updateSuggestion);
     m_blinkTimer.setInterval(530);
     connect(&m_blinkTimer, &QTimer::timeout, this, [this] {
         if (!hasFocus() || m_scrollOffset != 0) return;
@@ -215,9 +218,11 @@ void TerminalView::spawnIfReady() {
     }
     // The shell takes a copy of the environment as it starts; panes are started one at a time.
     for (const auto &[name, value] : std::as_const(m_spawnEnv)) qputenv(name.constData(), value);
+    if (m_suggestions) qputenv("PL_TERM_COMPLETION", "1");
     m_pty = te_pty_spawn(m_pendingCwd.toUtf8().constData(), quint16(m_screen.cols()), quint16(m_screen.rows()),
                          &TerminalView::onData, &TerminalView::onExit, reinterpret_cast<void *>(m_token));
     for (const auto &[name, value] : std::as_const(m_spawnEnv)) qunsetenv(name.constData());
+    qunsetenv("PL_TERM_COMPLETION");
     if (!m_pty) {
         {
             QMutexLocker lock(&g_viewsLock);
@@ -287,6 +292,12 @@ void TerminalView::onExit(void *user, uint64_t) {
     }, Qt::QueuedConnection);
 }
 
+// Commands typed in this app and seen on screen: many shells write their history file only on exit.
+static QStringList &typedCommands() {
+    static QStringList list;
+    return list;
+}
+
 void TerminalView::trackTypedInput(const QByteArray &bytes) {
     if (m_screen.usingAlternateScreen()) { m_lineBuf.clear(); m_lineDirty = false; return; }
     const QString text = QString::fromUtf8(bytes);
@@ -296,10 +307,17 @@ void TerminalView::trackTypedInput(const QByteArray &bytes) {
         while (m_promptText.endsWith(QLatin1Char(' '))) m_promptText.chop(1);
         m_promptText += QLatin1Char(' ');
         m_promptValid = true;
+        if (m_suggestions) m_history = host().shellHistory();
     }
     for (const QChar ch : text) {
         const ushort c = ch.unicode();
         if (c == '\r' || c == '\n') {
+            const QString shown = hasForegroundProcess() ? QString() : typedAtPrompt();
+            if (!shown.trimmed().isEmpty() && !shown.startsWith(QLatin1Char(' ')) && shown == m_lineBuf && !m_lineDirty) {
+                typedCommands().removeAll(shown);
+                typedCommands().append(shown);
+            }
+            m_suggestion.clear();
             QString onScreen;
             if (m_lineDirty && m_promptValid) {
                 // History recall / completion was used: read the edited command back off the screen.
@@ -335,6 +353,45 @@ void TerminalView::trackTypedInput(const QByteArray &bytes) {
         } else {
             m_lineBuf.append(ch);
         }
+    }
+}
+
+void TerminalView::setSuggestions(bool on) {
+    m_suggestions = on;
+    updateSuggestion();
+}
+
+QString TerminalView::typedAtPrompt() const {
+    if (!m_promptValid || m_screen.usingAlternateScreen()) return {};
+    const int row = m_screen.scrollbackCount() + m_screen.cursorRow();
+    QList<int> column;
+    const QString line = lineText(row, &column);
+    if (!line.startsWith(m_promptText)) return {};
+    const int cursor = m_screen.cursorCol();
+    int end = 0;
+    while (end < column.size() && column[end] < cursor) ++end;
+    // Anything at or after the cursor is not ours to draw over (another suggester, a right prompt).
+    if (!line.mid(end, 3).trimmed().isEmpty()) return {};
+    QString typed = line.mid(m_promptText.size(), end - m_promptText.size());
+    if (end == column.size() && !column.isEmpty()) typed += QString(std::max(0, cursor - 1 - column.last()), QLatin1Char(' '));
+    return typed;
+}
+
+void TerminalView::updateSuggestion() {
+    QString next;
+    if (m_suggestions && m_scrollOffset == 0 && !m_hasSelection && !hasForegroundProcess()) {
+        const QString typed = typedAtPrompt();
+        if (!typed.trimmed().isEmpty()) {
+            for (const QStringList *list : {&std::as_const(typedCommands()), &std::as_const(m_history)}) {
+                for (auto it = list->crbegin(); it != list->crend() && next.isEmpty(); ++it) {
+                    if (it->size() > typed.size() && it->startsWith(typed)) next = it->mid(typed.size());
+                }
+            }
+        }
+    }
+    if (next != m_suggestion) {
+        m_suggestion = next;
+        update();
     }
 }
 
@@ -424,6 +481,7 @@ void TerminalView::feedOutput(const QByteArray &bytes) {
     const int newSb = m_screen.scrollbackCount();
     if (m_scrollOffset > 0) m_scrollOffset = std::clamp(m_scrollOffset + (newSb - oldSb), 0, newSb);
     emit output(bytes);
+    if (m_suggestions) m_suggestTimer.start();
     update();
 }
 
@@ -660,6 +718,21 @@ void TerminalView::paintEvent(QPaintEvent *) {
         }
     }
 
+    if (!m_suggestion.isEmpty() && m_scrollOffset == 0) { // under the cursor, which may sit on its first letter
+        const int cr = m_screen.cursorRow();
+        int cc = m_screen.cursorCol();
+        QColor gray = defaultFg;
+        gray.setAlphaF(0.45);
+        p.setFont(normalFont);
+        p.setPen(gray);
+        for (const uint ch : std::as_const(m_suggestion).toUcs4()) {
+            if (cc >= cols) break;
+            const char32_t c = ch;
+            p.drawText(QPointF(kPadLeft + cc * m_cellW, kPadTop + cr * m_cellH + m_ascent), QString::fromUcs4(&c, 1));
+            ++cc;
+        }
+    }
+
     // 3. cursor
     if (m_scrollOffset == 0 && m_screen.cursorVisible()) {
         const int cr = m_screen.cursorRow(), cc = m_screen.cursorCol();
@@ -671,10 +744,12 @@ void TerminalView::paintEvent(QPaintEvent *) {
             if (hasFocus()) {
                 if (m_cursorBlinkOn) {
                     p.fillRect(cur, defaultFg);
-                    if (cell.ch != 0 && cell.ch != U' ') {
+                    char32_t under = cell.ch;
+                    if ((under == 0 || under == U' ') && !m_suggestion.isEmpty()) under = m_suggestion.toUcs4().first();
+                    if (under != 0 && under != U' ') {
                         p.setFont(normalFont);
                         p.setPen(defaultBg);
-                        p.drawText(QPointF(cur.left(), cur.top() + m_ascent), QString::fromUcs4(&cell.ch, 1));
+                        p.drawText(QPointF(cur.left(), cur.top() + m_ascent), QString::fromUcs4(&under, 1));
                     }
                 }
             } else {
@@ -957,8 +1032,22 @@ void TerminalView::keyPressEvent(QKeyEvent *e) {
         }
     }
 
+    if (!m_suggestion.isEmpty() && !(mods & ~Qt::KeypadModifier)
+        && (e->key() == Qt::Key_Right || e->key() == Qt::Key_End)) {
+        updateSuggestion(); // the screen may have moved on since it was drawn
+        if (!m_suggestion.isEmpty()) {
+            const QByteArray rest = m_suggestion.toUtf8();
+            m_suggestion.clear();
+            sendTyped(rest);
+            update();
+            e->accept();
+            return;
+        }
+    }
+
     const QByteArray bytes = encodeKey(e);
     if (!bytes.isEmpty()) {
+        m_suggestion.clear();
         m_scrollOffset = 0;
         m_hasSelection = false;
         sendTyped(bytes);

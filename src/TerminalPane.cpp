@@ -112,7 +112,14 @@ QString TerminalPane::currentDirectory() const {
     return m_view ? m_view->currentDirectory() : QString();
 }
 
+// PlumTerm's own suggestions and completion stand in for Oh My Zsh; with it installed, the shell is left to it.
+static bool suggestCommands() {
+    return CoreBridge::settings().toObject().value(QStringLiteral("shellSuggestions")).toBool(true)
+        && !QDir(QDir::homePath() + QStringLiteral("/.oh-my-zsh")).exists();
+}
+
 void TerminalPane::applyFont() {
+    m_view->setSuggestions(suggestCommands());
     QFont font = m_platformFont;
     if (!TextFont::chosenFamily.isEmpty()) font.setFamilies(QStringList{TextFont::chosenFamily} + font.families());
     font.setPixelSize(TextFont::chosenSize);
@@ -173,6 +180,7 @@ QWidget *TerminalPane::makeShell(const QString &directory, QWidget *parent) {
     shell->setDark(m_dark);
     shell->setTermFont(m_view->termFont());
     shell->setSpawnEnvironment({{"PLUMTERM_NO_AI", "1"}}); // pluminate-ai won't start a chat inside this one
+    shell->setSuggestions(suggestCommands());
     shell->enableCodeNavigation();
     connect(shell, &TerminalView::activated, this, [this] { emit activated(this); });
     connect(shell, &TerminalView::fileLinkActivated, this, [this](const QString &path, int line, int column) {

@@ -21,6 +21,7 @@ pub fn defaults() -> Map<String, Value> {
         "fontFamily": "",
         "fontSize": 13,
         "suggestDefaultTerminal": true,
+        "shellSuggestions": true,
         "ghDesktopShortcut": "",
         "vscodeShortcut": "",
         "intellijShortcut": "",

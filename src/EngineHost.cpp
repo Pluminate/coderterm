@@ -19,7 +19,7 @@ QIcon menuIcon(const char *name, bool dark) {
 const bool connected = [] {
     te_set_term_program("PlumTerm");
     TerminalView::setHost({[](QMenu *menu, bool dark) { MenuStyle::apply(menu, dark); }, menuIcon,
-                           CoreBridge::ptyAiRestoreCommand, CoreBridge::lastShellCommand});
+                           CoreBridge::ptyAiRestoreCommand, CoreBridge::lastShellCommand, CoreBridge::suggestionHistory});
     return true;
 }();
 }

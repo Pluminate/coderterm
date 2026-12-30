@@ -26,6 +26,7 @@ int tp_verify_command(const char *cmd);           // 1 if valid sh syntax
 int tp_is_dangerous(const char *cmd);             // 1 for git/cd or aliases of them
 char *tp_open_in(const char *kind, const char *path); // kind: pluminate|pluminate-changes|finder -> JSON
 char *tp_shell_history(uint32_t limit);           // JSON array, oldest first
+char *tp_suggestion_history(void);               // JSON array of command lines, oldest first
 char *tp_last_shell_command(void);                // NULL when none
 
 // ---- Git (JSON replies) ----

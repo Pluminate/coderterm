@@ -46,6 +46,11 @@ inline QJsonValue openIn(const QString &kind, const QString &path) {
     return detail::takeJson(tp_open_in(detail::u8(kind), detail::u8(path)));
 }
 inline QJsonValue shellHistory(uint32_t limit = 25) { return detail::takeJson(tp_shell_history(limit)); }
+inline QStringList suggestionHistory() {
+    QStringList out;
+    for (const QJsonValue &v : detail::takeJson(tp_suggestion_history()).toArray()) out << v.toString();
+    return out;
+}
 inline QString lastShellCommand() { return QString::fromUtf8(detail::take(tp_last_shell_command())); }
 
 // --- git ---

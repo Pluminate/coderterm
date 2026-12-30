@@ -36,6 +36,57 @@ public slots:
     void openedUrl(const QUrl &url) { m_urls << url.toString(); }
 
 private slots:
+    // Gray text from earlier commands: Right takes it, and only then is the key not the shell's.
+    void suggestsEarlierCommands() {
+        TerminalView::Host host;
+        host.shellHistory = [] { return QStringList{QStringLiteral("git status"), QStringLiteral("make test")}; };
+        TerminalView::setHost(host);
+        TerminalView v;
+        sized(v, 800, 300);
+        v.setSuggestions(true);
+        QSignalSpy sent(&v, &TerminalView::input);
+        const auto type = [&v](const QString &text, bool echo = true) {
+            for (const QChar c : text) QTest::keyClicks(&v, QString(c));
+            if (echo) v.feedOutput(text.toUtf8());
+        };
+        const auto typed = [&sent] {
+            QByteArray all;
+            for (const auto &call : std::as_const(sent)) all += call.at(0).toByteArray();
+            sent.clear();
+            return all;
+        };
+
+        v.feedOutput("$ ");
+        type(QStringLiteral("git"));
+        QTRY_COMPARE(v.suggestion(), QStringLiteral(" status"));
+        typed();
+        QTest::keyClick(&v, Qt::Key_Right);
+        QCOMPARE(typed(), QByteArrayLiteral(" status"));
+        v.feedOutput(" status");
+        QTest::keyClick(&v, Qt::Key_Right); // nothing offered: the shell's key again
+        QCOMPARE(typed(), QByteArrayLiteral("\x1b[C"));
+        QTest::keyClick(&v, Qt::Key_Return);
+
+        // Typed where nothing is echoed: never remembered.
+        v.feedOutput("\r\nPassword: ");
+        type(QStringLiteral("hunter2"), false);
+        QTest::keyClick(&v, Qt::Key_Return);
+        v.feedOutput("\r\n$ ");
+        type(QStringLiteral("hun"));
+        QTest::qWait(80);
+        QVERIFY(v.suggestion().isEmpty());
+
+        // Something already stands after the cursor, as another suggester would leave it.
+        v.feedOutput("\r\n$ ");
+        QTest::keyClick(&v, Qt::Key_Return);
+        v.feedOutput("\r\n$ ");
+        type(QStringLiteral("make"));
+        QTRY_COMPARE(v.suggestion(), QStringLiteral(" test"));
+        v.feedOutput(" clean\x1b[6D");
+        QTRY_VERIFY(v.suggestion().isEmpty());
+        TerminalView::setHost({});
+    }
+
     void keyEncoding() {
         TerminalView v;
         QCOMPARE(keys(v, Qt::Key_Up), QByteArrayLiteral("\x1b[A"));

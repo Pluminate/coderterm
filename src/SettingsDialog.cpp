@@ -233,6 +233,10 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
     m_excludeDangerousCheck->setChecked(s.value(QStringLiteral("excludeDangerousRerun")).toBool(true));
     generalLayout->addWidget(m_excludeDangerousCheck);
 
+    m_suggestionsCheck = new QCheckBox(QStringLiteral("Suggest commands as you type, and complete with Tab (→ accepts)"), generalBox);
+    m_suggestionsCheck->setChecked(s.value(QStringLiteral("shellSuggestions")).toBool(true));
+    generalLayout->addWidget(m_suggestionsCheck);
+
     m_notifyEndCheck = new QCheckBox(QStringLiteral("Notify when long commands finish"), generalBox);
     m_notifyEndCheck->setChecked(s.value(QStringLiteral("notifyOnCommandEnd")).toBool(true));
     generalLayout->addWidget(m_notifyEndCheck);
@@ -283,6 +287,7 @@ void SettingsDialog::save() {
     patch[QStringLiteral("geminiToken")] = m_geminiEdit->text().trimmed();
     patch[QStringLiteral("confirmOnQuit")] = m_confirmQuitCheck->isChecked();
     patch[QStringLiteral("excludeDangerousRerun")] = m_excludeDangerousCheck->isChecked();
+    patch[QStringLiteral("shellSuggestions")] = m_suggestionsCheck->isChecked();
     patch[QStringLiteral("notifyOnCommandEnd")] = m_notifyEndCheck->isChecked();
     bool ok = false;
     int threshold = m_notifyThresholdEdit->text().trimmed().toInt(&ok);

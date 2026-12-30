@@ -28,6 +28,8 @@ public:
         std::function<QIcon(const char *name, bool dark)> menuIcon = [](const char *, bool) { return QIcon(); };
         std::function<QString(uint64_t pty)> aiRestoreCommand = [](uint64_t) { return QString(); };
         std::function<QString()> lastShellCommand = [] { return QString(); };
+        // Past commands, oldest first, for the gray suggestion as you type.
+        std::function<QStringList()> shellHistory = [] { return QStringList(); };
     };
     static void setHost(Host h);
 
@@ -80,6 +82,9 @@ public:
     QString currentDirectory() const;  // shell's cwd from the OS process, empty if unknown
     void copySelection();
     void pasteClipboard();
+    // Gray text offering the rest of an earlier command; the right arrow or End takes it.
+    void setSuggestions(bool on);
+    QString suggestion() const { return m_suggestion; }
     void undoInput();  // erase the last typed run or paste
     void redoInput();
     void selectAllText();
@@ -190,6 +195,13 @@ private:
     qreal m_wheelCarry = 0.0;
 
     void trackTypedInput(const QByteArray &bytes);
+    // What is on the cursor's row after the prompt, or nothing when the cursor isn't at the end of it.
+    QString typedAtPrompt() const;
+    void updateSuggestion();
+    QString m_suggestion;    // the rest of an earlier command, drawn after the cursor
+    QStringList m_history;   // read when a line is started
+    QTimer m_suggestTimer;   // waits for the shell's echo to settle
+    bool m_suggestions = false;
     void sendTyped(const QByteArray &bytes);  // keyboard/IME input, recorded for undo
     void sendPaste(const QString &text);      // pasted/dropped text ('\r' newlines), recorded for undo
     void writePty(const QByteArray &bytes);

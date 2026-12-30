@@ -151,6 +151,46 @@ fn drop_launcher_env(cmd: &mut CommandBuilder, from_agent: bool) {
     }
 }
 
+// Read before your own .zshenv, which it then loads; completion is set up at the first prompt, and only if
+// your files left it off.
+const ZSHENV: &str = r#"# Written by PlumTerm. Adds Tab completion when your own zsh files set none up.
+if [[ -n "${PL_ZDOTDIR-}" ]]; then export ZDOTDIR="$PL_ZDOTDIR"; else unset ZDOTDIR; fi
+unset PL_ZDOTDIR
+[[ -f "${ZDOTDIR:-$HOME}/.zshenv" ]] && source "${ZDOTDIR:-$HOME}/.zshenv"
+if [[ -o interactive ]]; then
+  _plumterm_complete() {
+    precmd_functions=(${precmd_functions:#_plumterm_complete})
+    (( $+functions[compdef] )) && return
+    autoload -Uz compinit && compinit -i -d "$HOME/.cache/plumterm/zcompdump" || return
+    zstyle ':completion:*' menu select
+    zstyle ':completion:*' matcher-list 'm:{a-z}={A-Za-z}'
+  }
+  precmd_functions+=(_plumterm_complete)
+fi
+"#;
+
+// Tab shows a menu, as in zsh, unless you bound it yourself.
+const PSREADLINE_TAB: &str = "try { if ((Get-PSReadLineKeyHandler -Bound | Where-Object Key -eq 'Tab').Function \
+    -eq 'TabCompleteNext') { Set-PSReadLineKeyHandler -Key Tab -Function MenuComplete } } catch {}";
+
+fn add_completion(cmd: &mut CommandBuilder, shell: &str) {
+    let name = std::path::Path::new(shell).file_stem().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    if name == "powershell" || name == "pwsh" {
+        cmd.args(["-NoExit", "-Command", PSREADLINE_TAB]);
+    } else if name == "zsh" && !cfg!(windows) {
+        // In your home, not in a shared temporary folder where someone else could put a file first.
+        let Some(home) = std::env::var_os("HOME") else { return };
+        let dir = std::path::Path::new(&home).join(".cache/plumterm/zsh");
+        if std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(".zshenv"), ZSHENV)).is_err() {
+            return;
+        }
+        if let Some(own) = std::env::var_os("ZDOTDIR") {
+            cmd.env("PL_ZDOTDIR", own);
+        }
+        cmd.env("ZDOTDIR", dir);
+    }
+}
+
 pub fn spawn(cwd: &str, cols: u16, rows: u16, on_data: DataCb, on_exit: ExitCb, user: *mut c_void) -> Option<u64> {
     let pair = native_pty_system()
         .openpty(PtySize { rows: rows.max(1), cols: cols.max(1), pixel_width: 0, pixel_height: 0 })
@@ -195,6 +235,10 @@ pub fn spawn(cwd: &str, cols: u16, rows: u16, on_data: DataCb, on_exit: ExitCb, 
     cmd.env_remove("TERM_PROGRAM_VERSION");
     cmd.env_remove("TERM_SESSION_ID");
     drop_launcher_env(&mut cmd, std::env::var_os("CLAUDECODE").is_some());
+    if std::env::var_os("PL_TERM_COMPLETION").is_some() {
+        cmd.env_remove("PL_TERM_COMPLETION");
+        add_completion(&mut cmd, &shell);
+    }
     let child = pair.slave.spawn_command(cmd).ok()?;
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().ok()?;
@@ -575,5 +619,60 @@ mod tests {
         }
         kill(id);
         assert!(stopped, "Ctrl+C should cancel the foreground process");
+    }
+
+    // A real zsh with a home of its own: completion is added when the files set none, and left alone otherwise.
+    #[cfg(unix)]
+    #[test]
+    fn zsh_gets_completion_only_when_it_has_none() {
+        if !std::path::Path::new("/bin/zsh").exists() {
+            return;
+        }
+        let home = std::env::temp_dir().join(format!("pl-zsh-{}", std::process::id()));
+        let shim = home.join("shim");
+        std::fs::create_dir_all(&shim).unwrap();
+        std::fs::write(shim.join(".zshenv"), ZSHENV).unwrap();
+        let run = |rc: &str| {
+            std::fs::write(home.join(".zshrc"), rc).unwrap();
+            let out = std::process::Command::new("/bin/zsh")
+                .args(["-i", "-c", "for f in $precmd_functions; do $f; done; print -r -- \"$+functions[compdef] [$ZDOTDIR] $(zstyle -L ':completion:*' menu)\""])
+                .env_clear().env("HOME", &home).env("ZDOTDIR", &shim).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        std::fs::create_dir_all(home.join(".cache/plumterm")).unwrap();
+        assert_eq!(run(""), "1 [] zstyle ':completion:*' menu select");
+        assert_eq!(run("compdef() { : }"), "1 []");
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    // What a new tab runs on Windows: it must still reach its prompt.
+    #[cfg(windows)]
+    #[test]
+    fn powershell_starts_with_completion() {
+        use std::sync::mpsc::{channel, Sender};
+        extern "C" fn on_data(u: *mut c_void, _id: u64, d: *const u8, n: usize) {
+            let tx = unsafe { &*(u as *const Sender<Vec<u8>>) };
+            let _ = tx.send(unsafe { std::slice::from_raw_parts(d, n) }.to_vec());
+        }
+        extern "C" fn on_exit(_u: *mut c_void, _id: u64) {}
+        set_shell("powershell.exe");
+        std::env::set_var("PL_TERM_COMPLETION", "1");
+        let (tx, rx) = channel::<Vec<u8>>();
+        let tx = Box::into_raw(Box::new(tx));
+        let id = spawn(".", 120, 30, on_data, on_exit, tx as *mut c_void).unwrap();
+        let mut seen = String::new();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !seen.contains("PS ") && std::time::Instant::now() < end {
+            if let Ok(bytes) = rx.recv_timeout(std::time::Duration::from_millis(500)) {
+                let text = String::from_utf8_lossy(&bytes).into_owned();
+                if text.contains("\x1b[6n") {
+                    write(id, b"\x1b[1;1R");
+                }
+                seen.push_str(&text);
+            }
+        }
+        kill(id);
+        assert!(seen.contains("PS "), "no prompt: {seen:?}");
+        assert!(!seen.contains("Exception"), "{seen}");
     }
 }

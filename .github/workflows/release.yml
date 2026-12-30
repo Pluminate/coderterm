@@ -133,6 +133,8 @@ jobs:
           arch: win64_msvc2022_64
           cache: true
       - uses: dtolnay/rust-toolchain@stable
+      - name: A new tab reaches its prompt
+        run: cargo test --manifest-path engine/pty/Cargo.toml powershell_starts -- --nocapture
       - name: Build and zip
         shell: pwsh
         run: |

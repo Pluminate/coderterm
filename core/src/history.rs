@@ -73,6 +73,37 @@ pub fn recent(home: &Path, limit: usize) -> Vec<String> {
     out
 }
 
+/// Whole command lines for suggestions while typing, oldest first: bash, zsh, then PowerShell.
+pub fn suggestions(home: &Path, appdata: Option<&Path>, limit: usize) -> Vec<String> {
+    let psreadline = appdata.map(|a| a.join("Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt"));
+    let mut out = Vec::new();
+    for (path, continued) in [(Some(home.join(".bash_history")), None), (Some(home.join(".zsh_history")), Some('\\')),
+                              (psreadline, Some('`'))] {
+        let Some(lines) = path.and_then(|p| read_lines_rev(&p)) else { continue };
+        let mut newest = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            // A command over several lines can't be offered as one: skip both its parts.
+            let after_break = continued.is_some_and(|c| lines.get(i + 1).is_some_and(|l| l.ends_with(c)));
+            let c = zsh_cmd(line).unwrap_or(line);
+            if after_break || continued.is_some_and(|m| c.ends_with(m)) || !is_valid_cmd(c)
+                || c.starts_with(' ') || c.starts_with('#') || c.contains('\u{fffd}') {
+                continue;
+            }
+            newest.push(c.to_string());
+            if newest.len() >= limit { break; }
+        }
+        out.extend(newest.into_iter().rev());
+    }
+    out
+}
+
+/// The same as JSON (free with `tp_string_free`).
+#[no_mangle]
+pub extern "C" fn tp_suggestion_history() -> *mut c_char {
+    let appdata = std::env::var_os("APPDATA").map(std::path::PathBuf::from);
+    to_c(serde_json::to_string(&suggestions(&home_dir(), appdata.as_deref(), 3000)).unwrap())
+}
+
 /// JSON array of recent commands (free with `tp_string_free`).
 #[no_mangle]
 pub extern "C" fn tp_shell_history(limit: u32) -> *mut c_char {
@@ -114,6 +145,13 @@ mod tests {
         assert!(last_command(&h).is_none());
         std::fs::write(h.join(".bash_history"), "a\nb\n\n").unwrap();
         assert_eq!(last_command(&h).unwrap(), "b");
+    }
+
+    #[test]
+    fn suggestions_read_plain_and_extended_lines() {
+        let h = test_dir("hist-suggest");
+        std::fs::write(h.join(".zsh_history"), "cd /tmp\n: 2:0;make all\n secret\nfor x in a; \\\ndo echo; done\nls\n").unwrap();
+        assert_eq!(suggestions(&h, None, 100), vec!["cd /tmp", "make all", "ls"]);
     }
 
     #[test]

@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 ---
 
 ## [Unreleased]
+### Added
+- Without Oh My Zsh: as you type, the rest of an earlier command is offered in gray, and → or End takes it.
+- Without your own completion setup: Tab opens a menu in zsh and PowerShell. **Settings** turns both off.
 
 ---
 

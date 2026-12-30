@@ -21,6 +21,7 @@ private:
     QLineEdit *m_geminiEdit = nullptr;
     QCheckBox *m_confirmQuitCheck = nullptr;
     QCheckBox *m_excludeDangerousCheck = nullptr;
+    QCheckBox *m_suggestionsCheck = nullptr;
     QCheckBox *m_notifyEndCheck = nullptr;
     QLineEdit *m_notifyThresholdEdit = nullptr;
     QCheckBox *m_restoreSessionCheck = nullptr;
