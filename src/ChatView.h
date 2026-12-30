@@ -7,6 +7,7 @@
 #include <QTimer>
 #include <QWidget>
 #include <functional>
+#include <QList>
 #include <optional>
 #include <utility>
 
@@ -83,6 +84,7 @@ private:
     void showConversation();
     void clearTranscript();
     void append(QWidget *widget);
+    void showEarlier(); // the messages a long session was opened without
     ChatText *text(const QString &body, bool markdown, const char *name);
     void attach(const QStringList &files);
     void showAttachments();
@@ -154,6 +156,9 @@ private:
     QTimer m_hold; // the rows stay put after a click, in case it is the first of two
     QScrollArea *m_scroll = nullptr;
     QVBoxLayout *m_items = nullptr;
+    QList<QJsonObject> m_earlier; // not drawn yet, oldest first
+    QPointer<QPushButton> m_earlierButton;
+    int m_insertAt = -1; // where append() puts things while drawing those
     QWidget *m_empty = nullptr;
     QWidget *m_statusBar = nullptr;
     QLabel *m_status = nullptr;

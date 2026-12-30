@@ -600,6 +600,34 @@ private slots:
         file.remove();
     }
 
+    void aLongSessionOpensOnItsNewestMessages() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        QJsonArray items;
+        for (int i = 0; i < 100; ++i) {
+            items << QJsonObject{{"kind", "user"}, {"body", QStringLiteral("question %1").arg(i)}};
+            items << QJsonObject{{"kind", "assistant"}, {"body", QStringLiteral("answer %1").arg(i)}};
+        }
+        chat.receive({{"type", "reset"}, {"items", items}});
+        const auto asked = [&] {
+            QStringList all;
+            for (QTextBrowser *view : chat.findChildren<QTextBrowser *>("user"))
+                if (view->isVisibleTo(&chat)) all << view->toPlainText();
+            return all;
+        };
+        QTRY_COMPARE(asked().size(), 30);
+        QCOMPARE(asked().first(), QStringLiteral("question 70"));
+        auto *earlier = chat.findChild<QPushButton *>("earlier");
+        QVERIFY(earlier);
+        QCOMPARE(earlier->text(), QStringLiteral("Show 140 earlier messages"));
+        earlier->click();
+        QTRY_COMPARE(asked().size(), 100);
+        QVERIFY(!chat.findChild<QPushButton *>("earlier"));
+        chat.receive({{"type", "item"}, {"item", QJsonObject{{"kind", "user"}, {"body", "one more"}}}});
+        QTRY_COMPARE(asked().size(), 101);
+    }
+
     void aFileInAReplyOpensBesideIt() {
         QTemporaryDir tmp;
         QDir(tmp.path()).mkpath(QStringLiteral("src"));

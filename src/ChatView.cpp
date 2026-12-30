@@ -377,6 +377,7 @@ protected:
 
 private:
     void fit() {
+        if (!parentWidget()) return; // no width of its own yet: laying out now would be done again
         document()->setTextWidth(viewport()->width());
         const int wanted = int(document()->size().height() + 0.999) + 2;
         if (wanted != height()) setFixedHeight(wanted);
@@ -976,7 +977,29 @@ void ChatView::receive(const QJsonObject &message) {
         layoutForWidth();
     } else if (type == QLatin1String("reset")) {
         clearTranscript();
-        for (const QJsonValue &item : message.value("items").toArray()) addItem(item.toObject());
+        // Drawing hundreds of messages takes about a second, so a long session opens on its newest.
+        const QJsonArray items = message.value("items").toArray();
+        constexpr qsizetype kShown = 60;
+        qsizetype from = qMax<qsizetype>(0, items.size() - kShown);
+        // From something you asked, so that no reply starts halfway.
+        for (qsizetype i = from; i > 0 && i > from - kShown; --i)
+            if (items[i].toObject().value("kind").toString() == QLatin1String("user")) {
+                from = i;
+                break;
+            }
+        for (qsizetype i = 0; i < from; ++i) m_earlier << items[i].toObject();
+        m_items->setEnabled(false); // one layout for all of them, not one each
+        if (from) {
+            m_earlierButton = new QPushButton(QStringLiteral("Show %1 earlier messages").arg(from));
+            m_earlierButton->setObjectName(QStringLiteral("earlier"));
+            m_earlierButton->setCursor(Qt::PointingHandCursor);
+            m_earlierButton->setFocusPolicy(Qt::NoFocus);
+            connect(m_earlierButton, &QPushButton::clicked, this, &ChatView::showEarlier);
+            append(m_earlierButton);
+        }
+        for (qsizetype i = from; i < items.size(); ++i) addItem(items[i].toObject());
+        m_items->setEnabled(true);
+        m_items->activate();
         m_follow = true;
     } else if (type == QLatin1String("item")) {
         addItem(message.value("item").toObject());
@@ -1344,10 +1367,35 @@ ChatText *ChatView::text(const QString &body, bool markdown, const char *name) {
 
 void ChatView::append(QWidget *widget) {
     m_empty->hide();
-    m_items->insertWidget(m_items->count() - 1, widget);
+    m_items->insertWidget(m_insertAt >= 0 ? m_insertAt++ : m_items->count() - 1, widget);
+}
+
+void ChatView::showEarlier() {
+    if (m_earlier.isEmpty() || !m_earlierButton) return;
+    // Drawn above what is there, which stays as it is, with the reply being written and the view's place.
+    const int at = m_items->indexOf(m_earlierButton), below = m_scroll->widget()->height() - m_scroll->verticalScrollBar()->value();
+    delete m_earlierButton;
+    const auto live = std::exchange(m_live, nullptr);
+    const auto steps = std::exchange(m_steps, nullptr);
+    const bool follow = m_follow;
+    const QString liveText = m_liveText;
+    auto later = std::exchange(m_exchanges, {});
+    m_insertAt = at;
+    for (const QJsonObject &item : std::exchange(m_earlier, {})) addItem(item);
+    m_insertAt = -1;
+    m_exchanges += later;
+    m_live = live;
+    m_steps = steps;
+    m_liveText = liveText;
+    m_follow = follow;
+    m_talkTimer.start();
+    QTimer::singleShot(0, this, [this, below] {
+        m_scroll->verticalScrollBar()->setValue(m_scroll->widget()->height() - below);
+    });
 }
 
 void ChatView::clearTranscript() {
+    m_earlier.clear();
     m_exchanges.clear();
     m_talkTimer.start();
     m_flush.stop();
@@ -1848,6 +1896,8 @@ void ChatView::restyle() {
         "QTextBrowser#diff { font-family: Menlo, Consolas, monospace; font-size: 12px; }"
         "QLineEdit#search { background: @field; border: 1px solid @edge; border-radius: 7px; color: @text; font-size: 13px; padding: 5px 6px; }"
         "QLineEdit#search:focus { border-color: @accent; }"
+        "QPushButton#earlier { background: transparent; border: 1px solid @edge; border-radius: 6px; color: @text; padding: 4px 12px; margin: 4px 0; }"
+        "QPushButton#earlier:hover { border-color: @accent; color: @text; }"
         "QToolButton#copyCode { background: @field; border: 1px solid @edge; border-radius: 6px; color: @text; font-size: 11px; padding: 2px 8px; }"
         "QToolButton#copyCode:hover { border-color: @accent; }"
         "QLineEdit#rename { background: @field; border: 1px solid @accent; border-radius: 6px; color: @text; font-size: 13px; padding: 3px 6px; }"

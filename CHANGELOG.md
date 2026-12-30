@@ -23,6 +23,7 @@ All notable changes to this project will be documented in this file.
 - A trace line opens in full on a click, to read or select part of it; lines can be selected and copied.
 - After a crash or a frozen window, PlumTerm offers at its next start to report it: a GitHub issue
   opens filled in, for you to read and submit. Nothing is sent on its own.
+- A long session opens on its newest messages, much sooner; **Show earlier messages** draws the rest.
 - **Usages** takes the whole preview, and the same button or Esc closes it.
 - A very large paste is attached as a text file, and very long messages are shortened on screen, so
   neither freezes the window.
