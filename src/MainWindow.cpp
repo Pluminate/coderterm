@@ -301,6 +301,7 @@ void MainWindow::setupMenuBar() {
     auto *editMenu = bar->addMenu(tr("&Edit"));
 
     auto *copyAct = editMenu->addAction(MenuStyle::makeIcon(MenuIcons::kCopy, m_dark), tr("Copy\t⌘C"), this, [this] {
+        if (auto *shell = m_activePane ? m_activePane->focusedShell() : nullptr) return shell->copySelection();
         if (m_activePane && m_activePane->copyPreview()) return;
         if (m_activePane && m_activePane->chat()) m_activePane->chat()->copy();
         else if (m_activePane && m_activePane->view()) m_activePane->view()->copySelection();
@@ -312,6 +313,7 @@ void MainWindow::setupMenuBar() {
 #endif
 
     auto *pasteAct = editMenu->addAction(MenuStyle::makeIcon(MenuIcons::kPaste, m_dark), tr("Paste\t⌘V"), this, [this] {
+        if (auto *shell = m_activePane ? m_activePane->focusedShell() : nullptr) return shell->pasteClipboard();
         if (m_activePane && m_activePane->chat()) m_activePane->chat()->paste();
         else if (m_activePane && m_activePane->view()) m_activePane->view()->pasteClipboard();
     });
@@ -322,6 +324,7 @@ void MainWindow::setupMenuBar() {
 #endif
 
     auto *selectAllAct = editMenu->addAction(MenuStyle::makeIcon(MenuIcons::kSelectAll, m_dark), tr("Select All\t⌘A"), this, [this] {
+        if (auto *shell = m_activePane ? m_activePane->focusedShell() : nullptr) return shell->selectAllText();
         if (m_activePane && m_activePane->chat()) m_activePane->chat()->selectAll();
         else if (m_activePane && m_activePane->view()) m_activePane->view()->selectAllText();
     });
@@ -330,6 +333,7 @@ void MainWindow::setupMenuBar() {
     editMenu->addSeparator();
 
     auto *clearAct = editMenu->addAction(MenuStyle::makeIcon(MenuIcons::kClear, m_dark), tr("Clear Terminal\t⌘K"), this, [this] {
+        if (auto *shell = m_activePane ? m_activePane->focusedShell() : nullptr) return shell->clearTerminal();
         if (m_activePane && !m_activePane->chat() && m_activePane->view()) m_activePane->view()->clearTerminal();
     });
     clearAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+K")));

@@ -1584,6 +1584,20 @@ void ChatView::resizeEvent(QResizeEvent *e) {
 }
 
 // A split pane can be narrow: the sessions fold away and the pickers give up room before anything is cut.
+void ChatView::setShell(std::function<QWidget *(const QString &, QWidget *)> make) {
+    m_pane->setShell([this, make](QWidget *parent) {
+        const QString repository = m_state.value("git").toObject().value("folder").toString();
+        return make(repository.isEmpty() ? m_directory : repository, parent);
+    });
+    connect(m_pane->tabs(), &QTabWidget::currentChanged, this, [this] { layoutForWidth(); });
+}
+
+QWidget *ChatView::shell() const { return m_pane->shell(); }
+
+void ChatView::openFile(const QString &path, int line, int column) { preview()->openFile(path, line, column); }
+
+void ChatView::lookUp(const QString &name) { preview()->lookUp(name, codeDirectories()); }
+
 QStringList ChatView::codeDirectories() const {
     QStringList dirs{m_state.value("git").toObject().value("folder").toString(), m_directory};
     dirs << CodeSearch::repositoryOf(m_directory);
@@ -1627,7 +1641,7 @@ void ChatView::layoutForWidth() {
         m_pane->setVisible(true);
         return;
     }
-    const int paneWidth = file ? qBound(300, width() * 46 / 100, 680) : qBound(280, width() * 34 / 100, 460),
+    const int paneWidth = file || m_pane->shellShown() ? qBound(300, width() * 46 / 100, 680) : qBound(280, width() * 34 / 100, 460),
               sideWidth = m_sidebar->maximumWidth(); // it is fixed
     bool pane = m_pane->hasContent() && width() >= 640 && m_paneAsked.value_or(m_pane->hasFiles() && width() >= 1000);
     bool sidebar = m_wantSidebar && (m_sidebarAsked ? width() >= 480 : width() >= 720);
@@ -1635,6 +1649,7 @@ void ChatView::layoutForWidth() {
     if (pane && sidebar && width() - paneWidth - sideWidth < 420) (m_sidebarAsked ? pane : sidebar) = false;
     m_pane->setFixedWidth(paneWidth);
     m_pane->setVisible(pane);
+    if (pane) m_pane->startTerminal(); // its tab may have been chosen while the pane was closed
     m_sidebar->setVisible(sidebar);
 
     const int room = width() - (pane ? paneWidth : 0) - (sidebar ? sideWidth : 0);

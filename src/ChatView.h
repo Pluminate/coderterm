@@ -6,6 +6,7 @@
 #include <QPointer>
 #include <QTimer>
 #include <QWidget>
+#include <functional>
 #include <optional>
 #include <utility>
 
@@ -37,6 +38,12 @@ public:
     void focusInput();
     // The pane's working folder, for file names in messages when the chat has no repository of its own.
     void setDirectory(const QString &directory) { m_directory = directory; }
+    // Gives the side pane a Terminal tab: `make` returns a shell started in `directory`.
+    void setShell(std::function<QWidget *(const QString &directory, QWidget *parent)> make);
+    QWidget *shell() const; // null until its tab has been opened
+    // Shows a file in the preview, as a click in a message does.
+    void openFile(const QString &path, int line, int column);
+    void lookUp(const QString &name);
     void copy();
     void paste();
     void selectAll();

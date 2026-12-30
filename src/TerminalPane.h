@@ -46,6 +46,8 @@ public:
     FilePreview *preview(); // beside the terminal, made when first asked for
     void closePreview();
     bool copyPreview();     // true when the preview has the focus and took the copy
+    // The chat's own shell, when it has the focus: editing commands go to it, not to the chat.
+    TerminalView *focusedShell() const;
     void toggleSearch();
     void toggleAi();
     void toggleTask();
@@ -72,6 +74,7 @@ protected:
 
 private:
     void layoutPreview();
+    QWidget *makeShell(const QString &directory, QWidget *parent);
     void runCommandInTerminal(const QString &cmd);
 
     PaneHeader *m_header = nullptr;

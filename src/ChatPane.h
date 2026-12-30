@@ -14,6 +14,7 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include <functional>
+#include <utility>
 
 #include "ChatActivity.h"
 
@@ -70,10 +71,32 @@ public:
         m_tabs->addTab(m_media, QStringLiteral("Media"));
         m_tabs->addTab(m_talk, QStringLiteral("Activity"));
         m_tabs->addTab(m_activity, QStringLiteral("Trace"));
+        QObject::connect(m_tabs, &QTabWidget::currentChanged, this, [this] { startTerminal(); });
     }
 
     bool hasFiles() const { return m_files->count() + m_media->count() > 0; }
-    bool hasContent() const { return m_preview || hasSide() || m_talk->count() > 0; }
+    bool hasContent() const { return m_preview || m_shellHost || hasSide() || m_talk->count() > 0; }
+
+    // A shell of the reader's own, in a tab that starts it when first looked at.
+    using MakeShell = std::function<QWidget *(QWidget *parent)>;
+    void setShell(MakeShell make) {
+        m_makeShell = std::move(make);
+        m_shellHost = new QWidget();
+        m_shellHost->setObjectName(QStringLiteral("paneTerminal"));
+        (new QVBoxLayout(m_shellHost))->setContentsMargins(0, 4, 0, 0);
+        m_tabs->insertTab(4, m_shellHost, QStringLiteral("Terminal")); // after Trace
+    }
+    QWidget *shell() const { return m_shell; }
+    bool shellShown() const { return m_shellHost && m_tabs->currentWidget() == m_shellHost; }
+    void startTerminal() {
+        if (!shellShown() || isHidden()) return;
+        if (!m_shell && (m_shell = m_makeShell(m_shellHost))) {
+            m_shellHost->layout()->addWidget(m_shell);
+            // "exit" ends it; the next visit starts another.
+            QObject::connect(m_shell, &QObject::destroyed, this, [this] { m_shell = nullptr; });
+        }
+        if (m_shell) m_shell->setFocus();
+    }
     ChatActivity *conversation() const { return m_talk; }
 
     // A file looked at from the conversation gets a tab of its own, after the three the session fills.
@@ -149,10 +172,12 @@ public:
         const char *names[] = {"Changes", "Media", "Trace"};
         const int tab[] = {0, 1, 3};
         for (int i = 0; i < 3; ++i)
-            m_tabs->setTabText(tab[i], QStringLiteral("%1 (%2)").arg(QLatin1String(names[i])).arg(counts[i]));
+            // No "(0)": six tabs have little room as it is.
+            m_tabs->setTabText(tab[i], counts[i] ? QStringLiteral("%1 (%2)").arg(QLatin1String(names[i])).arg(counts[i])
+                                                 : QString::fromLatin1(names[i]));
         // The first thing there is to see comes up by itself.
         // Not from under someone reading a file or the conversation.
-        const bool reading = m_tabs->currentWidget() == m_talk || (m_preview && m_tabs->currentWidget() == m_preview);
+        const bool reading = m_tabs->currentWidget() == m_talk || shellShown() || (m_preview && m_tabs->currentWidget() == m_preview);
         for (int i = 0; wasEmpty && !reading && i < 3; ++i) {
             if (counts[i]) { m_tabs->setCurrentIndex(tab[i]); break; }
         }
@@ -170,6 +195,9 @@ private:
     bool hasSide() const { return m_files->count() + m_media->count() + m_activityData.size() > 0; }
 
     ChatActivity *m_talk = nullptr; // what was asked and answered
+    MakeShell m_makeShell;
+    QWidget *m_shellHost = nullptr;
+    QWidget *m_shell = nullptr;
     DiffHtml m_render;
     QJsonArray m_changesData, m_mediaData, m_activityData;
     QString m_shown;

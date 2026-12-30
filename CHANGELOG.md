@@ -22,6 +22,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 - **Settings › Appearance** has a font and a font size for the terminal, the chat and the file preview.
+- The chat's side pane has a **Terminal** tab: your own shell in the project folder. `pluminate-ai` doesn't start in it.
 - A session that is working shows its spinner at the end of its row.
 
 ### Fixed

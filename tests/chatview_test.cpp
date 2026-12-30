@@ -6,6 +6,7 @@
 #include "TextFont.h"
 #include <QDesktopServices>
 #include <QDir>
+#include <QTabWidget>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QTextCursor>
@@ -379,6 +380,29 @@ private slots:
         trace->copy();
         QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("Run ls"));
         QCOMPARE(trace->toPlainText(), QStringLiteral("Run ls\nRead a.txt\nRun pwd"));
+    }
+
+    void theTerminalTabStartsItsShellWhenFirstOpened() {
+        ChatView chat(nullptr, true);
+        chat.setDirectory(QStringLiteral("/tmp/project"));
+        QStringList started;
+        chat.setShell([&](const QString &directory, QWidget *parent) {
+            started << directory;
+            return new QWidget(parent);
+        });
+        chat.resize(1100, 700);
+        chat.show();
+        auto *tabs = chat.findChild<QTabWidget *>();
+        for (QToolButton *button : chat.findChildren<QToolButton *>())
+            if (button->accessibleName() == "pane") button->click(); // there even with nothing else to show
+        QVERIFY(started.isEmpty() && !chat.shell());
+        tabs->setCurrentWidget(chat.findChild<QWidget *>(QStringLiteral("paneTerminal")));
+        QCOMPARE(started, QStringList{"/tmp/project"});
+        delete chat.shell(); // as when its program ends
+        QVERIFY(!chat.shell());
+        tabs->setCurrentIndex(0);
+        tabs->setCurrentWidget(chat.findChild<QWidget *>(QStringLiteral("paneTerminal")));
+        QCOMPARE(started.size(), 2);
     }
 
     void aFileInAReplyOpensBesideIt() {

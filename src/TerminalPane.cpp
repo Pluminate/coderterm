@@ -116,6 +116,8 @@ void TerminalPane::applyFont() {
     if (!TextFont::chosenFamily.isEmpty()) font.setFamilies(QStringList{TextFont::chosenFamily} + font.families());
     font.setPixelSize(TextFont::chosenSize);
     if (font != m_view->termFont()) m_view->setTermFont(font);
+    if (m_chat)
+        if (auto *shell = qobject_cast<TerminalView *>(m_chat->shell())) shell->setTermFont(font);
     if (m_preview) m_preview->applyFont();
     if (m_chat) m_chat->applyFont();
 }
@@ -163,6 +165,31 @@ void TerminalPane::resizeEvent(QResizeEvent *e) {
     layoutPreview();
 }
 
+QWidget *TerminalPane::makeShell(const QString &directory, QWidget *parent) {
+    auto *shell = new TerminalView(true, parent);
+    shell->setObjectName(QStringLiteral("sideShell"));
+    shell->setBackground(m_dark ? QColor(0x00, 0x00, 0x00) : QColor());
+    shell->setDark(m_dark);
+    shell->setTermFont(m_view->termFont());
+    shell->setSpawnEnvironment({{"PLUMTERM_NO_AI", "1"}}); // pluminate-ai won't start a chat inside this one
+    shell->enableCodeNavigation();
+    connect(shell, &TerminalView::activated, this, [this] { emit activated(this); });
+    connect(shell, &TerminalView::fileLinkActivated, this, [this](const QString &path, int line, int column) {
+        if (m_chat) m_chat->openFile(path, line, column);
+    });
+    connect(shell, &TerminalView::nameActivated, this, [this](const QString &name) {
+        if (m_chat) m_chat->lookUp(name);
+    });
+    connect(shell, &TerminalView::finished, shell, &QObject::deleteLater);
+    shell->start(directory);
+    return shell;
+}
+
+TerminalView *TerminalPane::focusedShell() const {
+    auto *shell = m_chat ? qobject_cast<TerminalView *>(m_chat->shell()) : nullptr;
+    return shell && shell->hasFocus() ? shell : nullptr;
+}
+
 bool TerminalPane::copyPreview() {
     auto *text = qobject_cast<QPlainTextEdit *>(QApplication::focusWidget());
     if (!text || !m_preview || !m_preview->isAncestorOf(text)) return false;
@@ -197,7 +224,13 @@ void TerminalPane::setAttention(bool on) {
 
 void TerminalPane::setDark(bool dark) {
     m_dark = dark;
-    if (m_chat) m_chat->setDark(dark);
+    if (m_chat) {
+        m_chat->setDark(dark);
+        if (auto *shell = qobject_cast<TerminalView *>(m_chat->shell())) {
+            shell->setBackground(dark ? QColor(0x00, 0x00, 0x00) : QColor());
+            shell->setDark(dark);
+        }
+    }
     if (m_preview) m_preview->setDark(dark);
     if (m_header) m_header->setDark(dark);
     if (m_searchBar) m_searchBar->setDark(dark);
@@ -407,6 +440,7 @@ bool TerminalPane::openChat(QLocalSocket *socket) {
     m_chat = new ChatView(socket, m_dark, this);
     closePreview(); // the chat has its own
     m_chat->setDirectory(currentDirectory());
+    m_chat->setShell([this](const QString &directory, QWidget *parent) { return makeShell(directory, parent); });
     static_cast<QVBoxLayout *>(layout())->addWidget(m_chat, 1);
     m_split->hide();
     connect(m_chat, &ChatView::activated, this, [this] { emit activated(this); });
