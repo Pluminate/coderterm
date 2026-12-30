@@ -76,9 +76,10 @@ public:
     void show(const QString &body, bool markdown) {
         m_body = body;
         m_markdown = markdown;
-        if (markdown) document()->setMarkdown(body, QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub)
+        const QString shown = bounded(body);
+        if (markdown) document()->setMarkdown(shown, QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub)
                                                         | QTextDocument::MarkdownNoHTML);
-        else setPlainText(body);
+        else setPlainText(shown);
         if (markdown) space();
         // Qt's own choice for code on Windows is Courier New.
 #ifdef Q_OS_WIN
@@ -143,6 +144,17 @@ private:
     }
     QString m_body;
     bool m_markdown = false;
+    // What is laid out of a message: enough to read, and never so much that it stalls the window.
+    static QString bounded(const QString &text) {
+        constexpr qsizetype kLine = 4000, kAll = 100000;
+        QString out = text.left(kAll);
+        QStringList lines = out.split(QLatin1Char('\n'));
+        for (QString &line : lines)
+            if (line.size() > kLine) line = line.left(kLine) + QStringLiteral(" … (%1 more characters)").arg(line.size() - kLine);
+        out = lines.join(QLatin1Char('\n'));
+        if (text.size() > kAll) out += QStringLiteral("\n\n… (%1 more characters not shown)").arg(text.size() - kAll);
+        return out;
+    }
     // Where the web addresses are. Markdown's own links are anchors; these are the ones it leaves as text, in code
     // or in what was typed.
     static QList<std::pair<qsizetype, qsizetype>> addresses(const QString &line) {
@@ -370,7 +382,15 @@ protected:
         QStringList files;
         for (const QUrl &url : source->urls())
             if (url.isLocalFile()) files << url.toLocalFile();
-        if (files.isEmpty() && source->hasImage()) {
+        // Qt takes seconds to lay out a few hundred thousand characters, so the agent is given a file instead.
+        if (files.isEmpty() && source->text().size() > 20000) {
+            QTemporaryFile file(QDir::tempPath() + QStringLiteral("/plumterm-paste-XXXXXX.txt"));
+            file.setAutoRemove(false);
+            const QByteArray text = source->text().toUtf8();
+            if (file.open() && file.write(text) == text.size() && onFiles) return onFiles({file.fileName()});
+        }
+        // Office apps copy text along with a picture of it.
+        if (files.isEmpty() && source->hasImage() && !source->hasText()) {
             QTemporaryFile file(QDir::tempPath() + QStringLiteral("/plumterm-image-XXXXXX.png"));
             file.setAutoRemove(false);
             if (file.open() && qvariant_cast<QImage>(source->imageData()).save(&file, "PNG")) files << file.fileName();

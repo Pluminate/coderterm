@@ -26,6 +26,9 @@ All notable changes to this project will be documented in this file.
 - The chat's side pane has a **Terminal** tab: your own shell in the project folder. `pluminate-ai` doesn't start in it.
 - The chat's side pane keeps one width on every tab, and its left edge can be dragged.
 - A trace line opens in full on a click, to read or select part of it; lines can be selected and copied.
+- **Usages** takes the whole preview, and the same button or Esc closes it.
+- A very large paste is attached as a text file, and very long messages are shortened on screen, so
+  neither freezes the window.
 - A session that is working shows its spinner at the end of its row.
 
 ### Fixed

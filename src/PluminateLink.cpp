@@ -59,9 +59,15 @@ void PluminateLink::open(const QString &path, int line, int column, const QStrin
         since->start();
         auto *retry = new QTimer(context);
         retry->setSingleShot(true);
+        auto told = std::make_shared<bool>(false);
         QObject::connect(retry, &QTimer::timeout, context, [=] {
             deliver(request, context, [=](bool delivered) {
-                if (delivered) return retry->deleteLater();
+                if (delivered) {
+                    if (*told) failed({}); // it was only slow to start
+                    return retry->deleteLater();
+                }
+                if (since->elapsed() > 6000 && !std::exchange(*told, true))
+                    failed(QStringLiteral("Waiting for Pluminate. If it is already open, it is too old to open files: update it."));
                 if (since->elapsed() < waitMs) return retry->start(500);
                 retry->deleteLater();
                 failed(QStringLiteral("Pluminate opened but didn't take the file. Update Pluminate to jump to a line."));

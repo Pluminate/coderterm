@@ -46,6 +46,15 @@ private slots:
         preview.showUsages();
         auto *hits = preview.findChild<QListWidget *>("previewHits");
         QTRY_COMPARE(hits->count(), 2); // whole words only: InputConfigs is another name
+        auto *code = preview.findChild<QPlainTextEdit *>("previewCode");
+        auto *button = preview.findChild<QPushButton *>("previewUsages");
+        QVERIFY(hits->isVisible() && !code->isVisible()); // the list has the whole preview
+        button->click();
+        QVERIFY(!hits->isVisible() && code->isVisible());
+        button->click();
+        QTRY_VERIFY(hits->isVisible());
+        QTest::keyClick(&preview, Qt::Key_Escape);
+        QVERIFY(!hits->isVisible() && code->isVisible());
     }
 
     void theFirstLookIsAtTheLine() {

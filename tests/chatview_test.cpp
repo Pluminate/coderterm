@@ -514,6 +514,21 @@ private slots:
         QCOMPARE(started.size(), 2);
     }
 
+    void aVeryLargePasteBecomesAFile() {
+        ChatView chat(nullptr, true);
+        chat.show();
+        const QString text = QString(30000, QLatin1Char('a'));
+        QApplication::clipboard()->setText(text);
+        chat.paste();
+        auto *input = chat.findChildren<QPlainTextEdit *>().first();
+        const QString path = input->toPlainText().trimmed();
+        QVERIFY2(path.endsWith(".txt") && path.size() < 300, qPrintable(path.left(300)));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(file.readAll()), text);
+        file.remove();
+    }
+
     void aFileInAReplyOpensBesideIt() {
         QTemporaryDir tmp;
         QDir(tmp.path()).mkpath(QStringLiteral("src"));

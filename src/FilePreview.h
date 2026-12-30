@@ -30,8 +30,13 @@ signals:
     void opened();  // there is something to show
     void closeRequested();
 
+protected:
+    void keyPressEvent(QKeyEvent *e) override; // Esc leaves the usages, then the preview
+
 private:
+    QString m_fileTitle, m_listTitle;
     void load(const QString &path, int line, int column);
+    void listOpen(bool open); // the list takes the whole preview, or gives it back to the file
     void showHits(const QList<CodeSearch::Hit> &hits);
     void message(const QString &text);
     void restyle();

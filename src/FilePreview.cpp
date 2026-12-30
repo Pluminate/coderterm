@@ -8,6 +8,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QStyledItemDelegate>
 #include <QLabel>
 #include <QListWidget>
 #include <QPainter>
@@ -85,6 +87,37 @@ protected:
     }
 };
 }
+
+// A match: where it is, small and dim, over the line of code. Both end in "…" rather than lose their middle.
+class HitRow : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QColor dim, text, hover;
+    QFont code;
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        const int lines = index.data().toString().contains(QLatin1Char('\n')) ? 2 : 1;
+        return {0, lines * QFontMetrics(code).lineSpacing() + 12};
+    }
+    void paint(QPainter *p, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        const QStringList parts = index.data().toString().split(QLatin1Char('\n'));
+        p->save();
+        if (option.state & (QStyle::State_MouseOver | QStyle::State_Selected)) p->fillRect(option.rect, hover);
+        QRect row = option.rect.adjusted(10, 6, -10, -6);
+        QFont small = option.font;
+        small.setPixelSize(qMax(9, code.pixelSize() - 2));
+        const auto draw = [&](const QString &what, const QFont &font, const QColor &color, Qt::TextElideMode elide) {
+            const QFontMetrics metrics(font);
+            p->setFont(font);
+            p->setPen(color);
+            p->drawText(QRect(row.left(), row.top(), row.width(), metrics.lineSpacing()), Qt::AlignLeft | Qt::AlignVCenter,
+                        metrics.elidedText(what, elide, row.width()));
+            row.setTop(row.top() + QFontMetrics(code).lineSpacing());
+        };
+        draw(parts.first(), small, dim, Qt::ElideLeft); // the end names the file
+        if (parts.size() > 1) draw(parts.at(1).trimmed(), code, text, Qt::ElideRight);
+        p->restore();
+    }
+};
 
 // A path too long for the bar loses its start: the end says which file it is.
 class Title : public QLabel {
@@ -214,25 +247,34 @@ FilePreview::FilePreview(bool dark, QWidget *parent) : QWidget(parent), m_dark(d
     m_hits = new QListWidget(this);
     m_hits->setObjectName(QStringLiteral("previewHits"));
     m_hits->setFrameShape(QFrame::NoFrame);
-    m_hits->setTextElideMode(Qt::ElideMiddle);
+    m_hits->setItemDelegate(new HitRow(m_hits));
+    m_hits->setMouseTracking(true);
     m_hits->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    layout->addWidget(m_hits, 2);
+    layout->addWidget(m_hits, 1);
     m_code = new CodeView(this);
     m_code->setObjectName(QStringLiteral("previewCode"));
-    layout->addWidget(m_code, 3);
+    layout->addWidget(m_code, 1);
     m_note->hide();
     m_hits->hide();
 
     m_code->lookUp = [this](const QString &name) { lookUp(name, {QFileInfo(m_path).absolutePath()}); };
     connect(m_close, &QToolButton::clicked, this, &FilePreview::closeRequested);
-    connect(m_usages, &QPushButton::clicked, this, &FilePreview::showUsages);
+    connect(m_usages, &QPushButton::clicked, this, [this] {
+        if (m_hits->isHidden() || m_path.isEmpty()) return showUsages();
+        ++m_request; // or a search still running would open it again
+        listOpen(false);
+    });
     connect(m_ide, &QPushButton::clicked, this, [this] {
         message({});
         PluminateLink::open(m_path, m_line, m_column, CodeSearch::repositoryOf(QFileInfo(m_path).absolutePath()), this,
                             [this](const QString &why) { message(why); });
     });
     connect(m_hits, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
-        load(item->data(Qt::UserRole).toString(), item->data(Qt::UserRole + 1).toInt(), 1);
+        const QString path = item->data(Qt::UserRole).toString();
+        const int line = item->data(Qt::UserRole + 1).toInt();
+        ++m_request;
+        listOpen(false);
+        load(path, line, 1);
     });
     applyFont();
     updateButtons();
@@ -267,13 +309,35 @@ void FilePreview::restyle() {
                       .arg(bg, bar, text, dim, line, hover)
                   + TextFont::apply(QStringLiteral("#previewCode { font-family: Menlo, Consolas; font-size: 13px; }")));
     m_code->applyFont();
+    auto *row = static_cast<HitRow *>(m_hits->itemDelegate());
+    row->dim = QColor(dim);
+    row->text = QColor(text);
+    row->hover = QColor(hover);
+    row->code = m_code->font();
     m_code->numberColor = QColor(dim);
     m_code->gutterColor = QColor(bg);
     m_code->highlighter->dark = m_dark;
     m_code->highlighter->rehighlight();
 }
 
+void FilePreview::listOpen(bool open) {
+    message({});
+    m_hits->setVisible(open);
+    m_code->setVisible(!open && !m_path.isEmpty());
+    m_title->setText(open ? m_listTitle : m_fileTitle);
+    updateButtons();
+    if (!open) m_code->centerCursor();
+}
+
+void FilePreview::keyPressEvent(QKeyEvent *e) {
+    if (e->key() != Qt::Key_Escape) return QWidget::keyPressEvent(e);
+    if (m_hits->isHidden() || m_path.isEmpty()) return emit closeRequested();
+    ++m_request;
+    listOpen(false);
+}
+
 void FilePreview::updateButtons() {
+    m_usages->setText(!m_hits->isHidden() && !m_path.isEmpty() ? QStringLiteral("Hide usages") : QStringLiteral("Usages"));
     m_usages->setVisible(!m_name.isEmpty());
     m_ide->setVisible(!m_path.isEmpty() && PluminateLink::installed());
 }
@@ -293,7 +357,8 @@ void FilePreview::load(const QString &path, int line, int column) {
     m_line = line;
     m_column = column;
     const QString repository = CodeSearch::repositoryOf(QFileInfo(path).absolutePath());
-    m_title->setText(!repository.isEmpty() ? QDir(repository).relativeFilePath(path) : path);
+    m_fileTitle = !repository.isEmpty() ? QDir(repository).relativeFilePath(path) : path;
+    m_title->setText(m_fileTitle);
     m_title->setToolTip(path);
     if (!readable) message(QStringLiteral("That file can't be read."));
     else if (bytes.size() > kMaxBytes) message(QStringLiteral("Too big to preview. Open it in an editor."));
@@ -304,6 +369,7 @@ void FilePreview::load(const QString &path, int line, int column) {
         QStringList{"py", "sh", "bash", "zsh", "rb", "yml", "yaml", "toml", "cmake", "ps1"}.contains(suffix);
     m_code->setPlainText(text ? QString::fromUtf8(bytes) : QString());
     m_code->setVisible(text);
+    m_hits->hide();
     m_code->mark(line, m_dark ? QColor("#3a3320") : QColor("#fff0c2"));
     if (const QTextBlock block = m_code->document()->findBlockByNumber(qMax(0, line - 1)); block.isValid()) {
         m_code->setTextCursor(QTextCursor(block));
@@ -391,11 +457,11 @@ void FilePreview::showHits(const QList<CodeSearch::Hit> &hits) {
         item->setData(Qt::UserRole + 1, hit.line);
         item->setToolTip(where);
     }
+    m_listTitle = m_name.isEmpty() ? m_fileTitle
+        : QStringLiteral("%1  ·  %2 %3").arg(m_name).arg(hits.size()).arg(hits.size() == 1 ? "match" : "matches");
     m_hits->setVisible(!hits.isEmpty());
-    if (!hits.isEmpty() && m_path.isEmpty()) m_code->hide();
-    if (!m_name.isEmpty())
-        m_title->setText(QStringLiteral("%1  ·  %2 %3").arg(m_name).arg(hits.size())
-                             .arg(hits.size() == 1 ? "match" : "matches"));
+    m_code->setVisible(hits.isEmpty() && !m_path.isEmpty());
+    if (!m_name.isEmpty()) m_title->setText(m_listTitle);
     updateButtons();
     emit opened();
 }
