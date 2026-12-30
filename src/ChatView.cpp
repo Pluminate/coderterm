@@ -543,6 +543,19 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_sessions->setWordWrap(false);
     m_sessions->setItemDelegate(new SessionDelegate(m_sessions));
     m_sessions->viewport()->installEventFilter(this); // for the ×
+    connect(m_sessions, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) { renameRow(item); });
+    m_sessions->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_sessions, &QListWidget::customContextMenuRequested, this, [this](const QPoint &at) {
+        const QListWidgetItem *item = m_sessions->itemAt(at);
+        if (!item || item->data(HeaderRole).toBool() || !m_state.value("rename").toBool()) return;
+        const QString id = item->data(Qt::UserRole).toString();
+        QMenu menu(this);
+        connect(menu.addAction(QStringLiteral("Rename")), &QAction::triggered, this, [this, id] {
+            for (int i = 0; i < m_sessions->count(); ++i)
+                if (m_sessions->item(i)->data(Qt::UserRole).toString() == id) return renameRow(m_sessions->item(i));
+        });
+        menu.exec(m_sessions->viewport()->mapToGlobal(at));
+    });
     connect(m_sessions, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
         if (item->data(HeaderRole).toBool()) {
             if (!m_search->text().trimmed().isEmpty()) return; // a search shows the history anyway
@@ -552,7 +565,7 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
             return;
         }
         send({{"type", "open"}, {"id", item->data(Qt::UserRole).toString()}});
-        focusInput();
+        if (!m_rename) focusInput(); // the second release of a double-click must not end the edit
     });
     side->addWidget(m_sessions, 1);
     root->addWidget(m_sidebar);
@@ -948,7 +961,8 @@ void ChatView::showSessions() {
     }
 
     // States come in bursts, and a rebuild between press and release would lose the click.
-    const bool changed = rows != m_rows;
+    // Nor do the rows move from under a name being edited.
+    const bool changed = rows != m_rows && !(m_rename && m_rename->parentWidget() == m_sessions->viewport());
     const int scrolled = m_sessions->verticalScrollBar()->value();
     if (changed) {
         m_rows = rows;
@@ -986,6 +1000,49 @@ void ChatView::showSessions() {
     else if (!m_spin.isActive()) m_spin.start();
 }
 
+void ChatView::renameRow(const QListWidgetItem *item) {
+    if (!item || item->data(HeaderRole).toBool()) return;
+    const QString id = item->data(Qt::UserRole).toString();
+    for (const QJsonValue &v : std::as_const(m_rows)) {
+        const QJsonObject row = v.toObject();
+        if (row.value("id").toString() == id)
+            return renameSession(id, row.value("title").toString(), m_sessions->viewport(), m_sessions->visualItemRect(item));
+    }
+}
+
+void ChatView::renameShown() {
+    renameSession(m_state.value("session").toString(), m_titleText, m_title->parentWidget(), m_title->geometry());
+}
+
+void ChatView::renameSession(const QString &id, const QString &title, QWidget *over, const QRect &at) {
+    finishRename(false);
+    if (id.isEmpty() || !m_state.value("rename").toBool()) return; // an older pluminate-ai cannot
+    m_renameId = id;
+    m_renameFrom = title;
+    m_rename = new QLineEdit(title, over);
+    m_rename->setObjectName(QStringLiteral("rename"));
+    m_rename->setMaxLength(80);
+    const int height = m_rename->sizeHint().height();
+    m_rename->setGeometry(at.x(), at.center().y() - height / 2, at.width(), height);
+    m_rename->installEventFilter(this); // Enter, Escape and leaving it
+    m_rename->show();
+    m_rename->setFocus();
+    m_rename->selectAll();
+}
+
+void ChatView::finishRename(bool keep) {
+    QLineEdit *edit = m_rename;
+    if (!edit) return;
+    m_rename.clear(); // first: hiding it takes the focus away, which ends the edit too
+    const QString title = edit->text().simplified();
+    edit->removeEventFilter(this);
+    edit->hide();
+    edit->deleteLater();
+    if (keep && !title.isEmpty() && title != m_renameFrom)
+        send({{"type", "renameSession"}, {"id", m_renameId}, {"title", title}});
+    showSessions(); // catches up with what arrived meanwhile
+}
+
 // The × at the end of a row. True when the event was for it.
 bool ChatView::clickCross(QMouseEvent *e) {
     if (e->button() != Qt::LeftButton) return false;
@@ -1008,6 +1065,8 @@ void ChatView::showState(const QJsonObject &state) {
     m_state = state;
     m_titleText = state.value("title").toString();
     elide(m_title, m_titleText);
+    m_title->setToolTip(state.value("rename").toBool() && !state.value("session").toString().isEmpty()
+                            ? QStringLiteral("Double-click to rename") : QString());
     QString project = state.value("project").toString();
     if (project.startsWith(QDir::homePath())) project.replace(0, QDir::homePath().size(), QLatin1Char('~'));
     m_project->setProperty("full", project);
@@ -1555,6 +1614,21 @@ bool ChatView::eventFilter(QObject *obj, QEvent *e) {
         && (e->type() == QEvent::MouseButtonPress || e->type() == QEvent::MouseButtonDblClick || e->type() == QEvent::MouseButtonRelease)
         && clickCross(static_cast<QMouseEvent *>(e)))
         return true;
+    if (obj == m_title && e->type() == QEvent::MouseButtonDblClick) {
+        renameShown();
+        return true;
+    }
+    if (m_rename && obj == m_rename) {
+        const int key = e->type() == QEvent::KeyPress ? static_cast<QKeyEvent *>(e)->key() : 0;
+        if (key == Qt::Key_Escape || key == Qt::Key_Return || key == Qt::Key_Enter) { // Escape must not stop the run
+            finishRename(key != Qt::Key_Escape);
+            focusInput();
+            return true;
+        }
+        // Its own right-click menu takes the focus for a moment.
+        if (e->type() == QEvent::FocusOut && static_cast<QFocusEvent *>(e)->reason() != Qt::PopupFocusReason)
+            finishRename(true);
+    }
     if (obj == m_search && e->type() == QEvent::KeyPress) {
         const int key = static_cast<QKeyEvent *>(e)->key();
         if (key == Qt::Key_Escape) { // it must not get as far as stopping the run
@@ -1706,6 +1780,7 @@ void ChatView::restyle() {
         "QTextBrowser#diff { font-family: Menlo, Consolas, monospace; font-size: 12px; }"
         "QLineEdit#search { background: @field; border: 1px solid @edge; border-radius: 7px; color: @text; font-size: 13px; padding: 5px 6px; }"
         "QLineEdit#search:focus { border-color: @accent; }"
+        "QLineEdit#rename { background: @field; border: 1px solid @accent; border-radius: 6px; color: @text; font-size: 13px; padding: 3px 6px; }"
         "QListWidget { background: transparent; border: none; color: @text; font-size: 13px; outline: 0; }"
         "QListWidget::item { padding: 7px 8px; border-radius: 6px; }"
         "QListWidget::item:hover { background: @hover; }"

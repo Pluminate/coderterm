@@ -15,6 +15,7 @@ class QFrame;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QListWidgetItem;
 class QLocalSocket;
 class QMouseEvent;
 class QPushButton;
@@ -67,6 +68,11 @@ protected:
 
 private:
     void send(const QJsonObject &message);
+    // An editor laid over a session's name: in its row, or over the title at the top.
+    void renameSession(const QString &id, const QString &title, QWidget *over, const QRect &at);
+    void renameRow(const QListWidgetItem *item);
+    void renameShown();
+    void finishRename(bool keep);
     void submit();
     void showState(const QJsonObject &state);
     void showSessions();
@@ -143,6 +149,8 @@ private:
     QJsonArray m_rows;    // what m_sessions shows
     QString m_crossed;    // the session whose × is pressed
     bool m_historyOpen = false;
+    QPointer<QLineEdit> m_rename; // the name being edited
+    QString m_renameId, m_renameFrom;
     QScrollArea *m_scroll = nullptr;
     QVBoxLayout *m_items = nullptr;
     QWidget *m_empty = nullptr;

@@ -186,6 +186,54 @@ private slots:
         QVERIFY(!button("editQueued"));
     }
 
+    void renameFromTheListAndTheTitle() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        QSignalSpy sent(&chat, &ChatView::sent);
+        QJsonObject state{{"type", "state"}, {"session", "a"}, {"title", "first"}, {"rename", true},
+                          {"sessions", QJsonArray{QJsonObject{{"id", "a"}, {"title", "first"}, {"open", true}}}}};
+        chat.receive(state);
+        auto *list = chat.findChild<QListWidget *>(QStringLiteral("sessions"));
+        auto *title = chat.findChild<QLabel *>(QStringLiteral("title"));
+        const auto editor = [&chat] { return chat.findChild<QLineEdit *>(QStringLiteral("rename")); };
+        const auto gone = [&editor] {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            return !editor();
+        };
+
+        const QPoint row = list->visualItemRect(list->item(0)).center();
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, row);
+        QTest::mouseDClick(list->viewport(), Qt::LeftButton, {}, row);
+        QTest::mouseRelease(list->viewport(), Qt::LeftButton, {}, row);
+        QVERIFY(editor());
+        QCOMPARE(editor()->text(), QStringLiteral("first"));
+        state.insert("running", true);
+        chat.receive(state); // a new state leaves the editor alone
+        QVERIFY(editor());
+        sent.clear();
+        editor()->setText(QStringLiteral("  second  name "));
+        QTest::keyClick(editor(), Qt::Key_Return);
+        QCOMPARE(sent.count(), 1);
+        const QJsonObject message = sent.takeFirst().at(0).toJsonObject();
+        QCOMPARE(message.value("type").toString(), QStringLiteral("renameSession"));
+        QCOMPARE(message.value("id").toString(), QStringLiteral("a"));
+        QCOMPARE(message.value("title").toString(), QStringLiteral("second name"));
+        QVERIFY(gone());
+
+        QTest::mouseDClick(title, Qt::LeftButton);
+        QVERIFY(editor());
+        editor()->setText(QStringLiteral("dropped"));
+        QTest::keyClick(editor(), Qt::Key_Escape);
+        QVERIFY(gone());
+        QCOMPARE(sent.count(), 0); // nothing renamed, and the run was not stopped
+
+        state.remove("rename"); // an older pluminate-ai
+        chat.receive(state);
+        QTest::mouseDClick(title, Qt::LeftButton);
+        QVERIFY(!editor());
+    }
+
     void historySearchAndCross() {
         ChatView chat(nullptr, true);
         chat.resize(900, 600);

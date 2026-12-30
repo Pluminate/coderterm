@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ---
 
 ## [Unreleased]
+- pluminate-ai chat: rename a session by double-clicking it in the list or its title at the top (needs an up-to-date pluminate-ai).
 - Windows: the pluminate-ai chat and restored AI sessions now start instead of waiting at the prompt.
 - Windows: settings and sessions are saved in your user folder; the ones beside the app are copied over once.
 - Windows: Pluminate is also found under `Programs`.
