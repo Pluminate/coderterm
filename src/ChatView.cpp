@@ -738,9 +738,16 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     auto *header = new QWidget(main);
     header->setObjectName(QStringLiteral("header"));
     header->setAttribute(Qt::WA_StyledBackground);
-    auto *top = new QHBoxLayout(header);
-    top->setContentsMargins(10, 8, 10, 8);
+    auto *rows = new QVBoxLayout(header);
+    rows->setContentsMargins(10, 8, 10, 8);
+    rows->setSpacing(6);
+    auto *top = new QHBoxLayout();
     top->setSpacing(8);
+    rows->addLayout(top);
+    m_header = header;
+    m_headerTop = top;
+    m_headerRows = rows;
+    header->installEventFilter(this);
     m_sidebarButton = new QToolButton(header);
     m_sidebarButton->setText(QStringLiteral("☰"));
     m_sidebarButton->setToolTip(QStringLiteral("Sessions"));
@@ -763,6 +770,18 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
         titles->addWidget(label);
     }
     top->addLayout(titles, 1);
+    m_pr = new QPushButton(header);
+    m_pr->setObjectName(QStringLiteral("prCard"));
+    m_pr->setCursor(Qt::PointingHandCursor);
+    m_pr->setFocusPolicy(Qt::NoFocus);
+    m_pr->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    m_pr->installEventFilter(this);
+    m_pr->hide();
+    connect(m_pr, &QPushButton::clicked, this, [this] {
+        const QUrl url(m_prData.value("url").toString(), QUrl::StrictMode);
+        if (url.scheme() == QLatin1String("https") || url.scheme() == QLatin1String("http")) QDesktopServices::openUrl(url);
+    });
+    top->addWidget(m_pr, 2);
     const auto gitButton = [header, top](const QString &label, const char *id) {
         auto *button = new QPushButton(label, header);
         button->setObjectName(QStringLiteral("plain"));
@@ -1422,6 +1441,7 @@ void ChatView::showState(const QJsonObject &state) {
     showGit();
     showQueue();
     setRunning(state.value("running").toBool());
+    showPullRequest(state.value("pr").toObject()); // after the buttons it has to share the row with
 }
 
 void ChatView::spin() {
@@ -1986,7 +2006,70 @@ void ChatView::selectAll() {
     else m_input->selectAll();
 }
 
+void ChatView::showPullRequest(const QJsonObject &pr) {
+    m_prData = pr;
+    m_pr->setVisible(!pr.isEmpty());
+    // Its title and branches are other people's text: never read as markup.
+    m_pr->setToolTip(QStringLiteral("<p style='white-space:pre-wrap'>%1</p>")
+                         .arg(pr.value("detail").toString().toHtmlEscaped()));
+    if (m_pr->property("bad").toBool() != pr.value("bad").toBool()) {
+        m_pr->setProperty("bad", pr.value("bad").toBool());
+        m_pr->style()->unpolish(m_pr);
+        m_pr->style()->polish(m_pr);
+    }
+    placePullRequest();
+    writePullRequest();
+}
+
+void ChatView::placePullRequest() {
+    if (!m_pr || m_pr->isHidden()) return;
+    int taken = 40; // margins and spacing
+    for (QWidget *w : m_header->findChildren<QWidget *>(Qt::FindDirectChildrenOnly)) {
+        if (w != m_pr && w != m_title && w != m_project && !w->isHidden()) taken += w->sizeHint().width() + 8;
+    }
+    const int title = std::min(320, std::max(m_title->fontMetrics().horizontalAdvance(m_title->text()),
+                                             m_project->fontMetrics().horizontalAdvance(m_project->text())));
+    const bool inMiddle = m_headerTop->indexOf(m_pr) >= 0;
+    const QFontMetrics metrics = m_pr->fontMetrics();
+    const int card = 24 + std::max(metrics.horizontalAdvance(m_prData.value("number").toString() + QLatin1Char(' ')
+                                                             + m_prData.value("title").toString()),
+                                   metrics.horizontalAdvance(m_prData.value("line").toString()));
+    // In the middle only if little of it would be cut there, with some slack so that dragging a pane's edge
+    // does not make it jump to and fro.
+    const bool fits = m_header->width() - taken - title >= std::clamp(card, 240, 520) + (inMiddle ? 0 : 40);
+    // The two share the row by what each has to say.
+    const auto shareRow = [this, title, card] {
+        m_headerTop->setStretch(1, std::max(1, title));
+        m_headerTop->setStretch(m_headerTop->indexOf(m_pr), card);
+    };
+    if (fits == inMiddle) {
+        if (fits) shareRow();
+        return;
+    }
+    if (fits) {
+        m_headerRows->removeWidget(m_pr);
+        m_headerTop->insertWidget(2, m_pr); // after the sidebar button and the titles
+        shareRow();
+    } else {
+        m_headerTop->removeWidget(m_pr);
+        m_headerRows->addWidget(m_pr);
+    }
+}
+
+void ChatView::writePullRequest() {
+    if (m_prData.isEmpty()) return;
+    const int room = std::max(40, m_pr->width() - 24);
+    const auto cut = [this, room](const QString &text) { // "&" would mark a shortcut
+        return m_pr->fontMetrics().elidedText(text.simplified(), Qt::ElideRight, room).replace(QLatin1Char('&'), QLatin1String("&&"));
+    };
+    const QString first = cut(m_prData.value("number").toString() + QStringLiteral("  ") + m_prData.value("title").toString());
+    const QString text = first + QLatin1Char('\n') + cut(m_prData.value("line").toString());
+    if (text != m_pr->text()) m_pr->setText(text);
+}
+
 bool ChatView::eventFilter(QObject *obj, QEvent *e) {
+    if (obj == m_header && e->type() == QEvent::Resize) placePullRequest();
+    if (m_pr && obj == m_pr && e->type() == QEvent::Resize) writePullRequest();
     if (obj == m_sessions->viewport()
         && (e->type() == QEvent::MouseButtonPress || e->type() == QEvent::MouseButtonDblClick || e->type() == QEvent::MouseButtonRelease)
         && clickCross(static_cast<QMouseEvent *>(e)))
@@ -2192,6 +2275,10 @@ void ChatView::restyle() {
         "QToolButton:hover { background: @hover; color: @text; }"
         "QPushButton#primary { background: #2563eb; color: #ffffff; border: none; border-radius: 7px; padding: 7px 16px; font-weight: 600; }"
         "QPushButton#primary:hover { background: #1d4ed8; }"
+        "QPushButton#prCard { background: transparent; border: 1px solid @edge; border-radius: 8px; color: @text; "
+        "text-align: left; padding: 4px 10px; font-size: 12px; }"
+        "QPushButton#prCard:hover { border-color: @accent; }"
+        "QPushButton#prCard[bad=\"true\"] { border-color: #dc2626; }"
         "QToolButton#mic { background: transparent; border: 1px solid @edge; border-radius: 16px; padding: 0; }"
         "QToolButton#mic:hover { border-color: @accent; }"
         "QToolButton#mic[recording=\"true\"] { background: #dc2626; border-color: #dc2626; }"

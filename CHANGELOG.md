@@ -44,6 +44,8 @@ All notable changes to this project will be documented in this file.
 - The preview's file name can be selected and copied, and so can a changed file's path.
 - The chat's sessions column can be dragged a little wider or narrower.
 - **Media** is a grid, and each picture says whether you sent it or an agent did.
+- **Pull request** in the chat's header when the session is about one: title, state, checks and review.
+  Click to open it. It needs a `plumcode` that reads them, and `gh`, `glab` or `az`.
 - **Voice input**: a microphone beside Send. The words go into the box to check, or Send sends them.
   It needs a `pluminate-ai` that takes voice.
 - **Usages** takes the whole preview, and the same button or Esc closes it.

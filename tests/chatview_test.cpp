@@ -874,6 +874,28 @@ private slots:
         }
     }
 
+    void aPullRequestSitsInTheHeaderWhereThereIsRoom() {
+        ChatView chat(nullptr, true);
+        chat.resize(1300, 700);
+        chat.show();
+        auto *card = chat.findChild<QPushButton *>(QStringLiteral("prCard"));
+        chat.receive({{"type", "state"}, {"title", "PR 7"}});
+        QVERIFY(card && card->isHidden());
+        const QJsonObject pr{{"number", "#7"}, {"title", "Read & write <b>"}, {"line", "Open"}, {"bad", true}};
+        chat.receive({{"type", "state"}, {"title", "PR 7"}, {"pr", pr}});
+        QTest::qWait(100);
+        QVERIFY(!card->isHidden() && card->text().startsWith("#7 Read && write <b>"));
+        const int titleTop = card->parentWidget()->findChild<QLabel *>("title")->y();
+        QVERIFY(card->y() < titleTop + 20); // beside the title
+        chat.receive({{"type", "state"}, {"title", "PR 7"}, {"pr", pr},
+                      {"git", QJsonObject{{"folder", "/x"}, {"action", ""}, {"text", ""}}}});
+        chat.resize(520, 700);
+        QTest::qWait(100);
+        QVERIFY(card->y() > titleTop + 20); // no room beside the buttons: under it
+        chat.receive({{"type", "state"}, {"title", "New"}});
+        QVERIFY(card->isHidden());
+    }
+
     void whatIsSaidGoesIntoTheBox() {
         ChatView chat(nullptr, true);
         chat.resize(1100, 700);
