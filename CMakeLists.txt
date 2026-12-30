@@ -41,6 +41,7 @@ set(TP_SOURCES
   src/EngineHost.cpp
   src/CodeSearch.cpp src/CodeSearch.h
   src/FilePreview.cpp src/FilePreview.h
+  src/CrashReport.cpp src/CrashReport.h
   src/PluminateLink.cpp src/PluminateLink.h
   src/PaneHeader.cpp src/PaneHeader.h
   src/TerminalPane.cpp src/TerminalPane.h
@@ -122,6 +123,11 @@ target_include_directories(preview_test PRIVATE src engine/qt)
 target_link_libraries(preview_test PRIVATE Qt6::Widgets Qt6::Network Qt6::Test)
 add_test(NAME preview COMMAND preview_test)
 set_tests_properties(preview PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+qt_add_executable(crashreport_test tests/crashreport_test.cpp src/CrashReport.cpp)
+target_include_directories(crashreport_test PRIVATE src)
+target_link_libraries(crashreport_test PRIVATE Qt6::Widgets Qt6::Test)
+add_test(NAME crashreport COMMAND crashreport_test)
+set_tests_properties(crashreport PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 qt_add_executable(panesplitter_test tests/panesplitter_test.cpp)
 target_link_libraries(panesplitter_test PRIVATE plumterm_engine Qt6::Widgets Qt6::Test)
 add_test(NAME panesplitter COMMAND panesplitter_test)

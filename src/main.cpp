@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QStandardPaths>
 #include <QIcon>
 #include <QJsonObject>
 #include <QPixmap>
@@ -14,6 +15,7 @@
 #include <unistd.h>
 #endif
 #include "CoreBridge.h"
+#include "CrashReport.h"
 #include "GlobalHotkey.h"
 #include "MainWindow.h"
 #include "MenuStyle.h"
@@ -159,7 +161,10 @@ int main(int argc, char **argv) {
     }
 
     if (!headless) {
+        const QString reports = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/reports");
+        CrashReport::install(reports);
         w->show();
+        CrashReport::offer(reports, w);
         w->startAutosave();
         if (command.isEmpty()) w->showDefaultTerminalBannerIfNeeded();
 #ifdef Q_OS_UNIX
