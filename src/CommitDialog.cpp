@@ -28,6 +28,7 @@ CommitDialog::CommitDialog(const QString &cwd, QWidget *parent)
         "QPushButton:hover { background-color: #30363d; }"
         "QPushButton#commitBtn { background-color: #238636; color: #ffffff; border: 1px solid #2ea043; font-weight: bold; }"
         "QPushButton#commitBtn:hover { background-color: #2ea043; }"
+        "QPushButton#commitOnlyBtn { border-color: #2ea043; font-weight: bold; }"
         "QPushButton#aiBtn { color: #f1c40f; border-color: #856404; }"
     ));
 
@@ -75,20 +76,21 @@ CommitDialog::CommitDialog(const QString &cwd, QWidget *parent)
     rootLayout->addWidget(m_msgEdit);
 
     auto *optRow = new QHBoxLayout();
-    optRow->setSpacing(24);  // keep "Pull first" from butting against the previous label
-    m_pushCheck = new QCheckBox(QStringLiteral("Push after commit"), this);
-    m_pushCheck->setChecked(true);
-    optRow->addWidget(m_pushCheck);
-
     m_pullFirstCheck = new QCheckBox(QStringLiteral("Pull first"), this);
     optRow->addWidget(m_pullFirstCheck);
 
     optRow->addStretch();
 
-    m_commitBtn = new QPushButton(QStringLiteral("Commit && Push"), this);
-    m_commitBtn->setObjectName(QStringLiteral("commitBtn"));
-    connect(m_commitBtn, &QPushButton::clicked, this, &CommitDialog::doCommit);
+    m_commitBtn = new QPushButton(QStringLiteral("Commit"), this);
+    m_commitBtn->setObjectName(QStringLiteral("commitOnlyBtn"));
+    connect(m_commitBtn, &QPushButton::clicked, this, [this] { doCommit(false); });
     optRow->addWidget(m_commitBtn);
+
+    m_pushBtn = new QPushButton(QStringLiteral("Commit && Push"), this);
+    m_pushBtn->setObjectName(QStringLiteral("commitBtn"));
+    connect(m_pushBtn, &QPushButton::clicked, this, [this] { doCommit(true); });
+    optRow->addWidget(m_pushBtn);
+    optRow->setSpacing(10);
 
     auto *cancelBtn = new QPushButton(QStringLiteral("Cancel"), this);
     connect(cancelBtn, &QPushButton::clicked, this, &QDialog::reject);
@@ -99,10 +101,6 @@ CommitDialog::CommitDialog(const QString &cwd, QWidget *parent)
     m_statusLabel = new QLabel(this);
     m_statusLabel->setVisible(false);
     rootLayout->addWidget(m_statusLabel);
-
-    connect(m_pushCheck, &QCheckBox::toggled, this, [this](bool push) {
-        m_commitBtn->setText(push ? QStringLiteral("Commit && Push") : QStringLiteral("Commit"));
-    });
 
     refreshFiles();
 }
@@ -187,7 +185,7 @@ void CommitDialog::generateAiMessage() {
     });
 }
 
-void CommitDialog::doCommit() {
+void CommitDialog::doCommit(bool push) {
     QStringList files;
     for (int i = 0; i < m_fileList->count(); ++i) {
         auto *item = m_fileList->item(i);
@@ -206,21 +204,21 @@ void CommitDialog::doCommit() {
         return;
     }
 
-    m_commitBtn->setEnabled(false);
-    Busy::set(m_commitBtn, true, Qt::white);
+    QPushButton *pressed = push ? m_pushBtn : m_commitBtn;
+    for (QPushButton *button : {m_commitBtn, m_pushBtn}) button->setEnabled(false);
+    Busy::set(pressed, true, Qt::white);
 
     const QString cwd = m_cwd;
     const QString filesJson = QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(files)).toJson(QJsonDocument::Compact));
-    const bool push = m_pushCheck->isChecked();
     const bool pullFirst = m_pullFirstCheck->isChecked();
 
     QPointer<CommitDialog> self = this;
-    (void)QtConcurrent::run([self, cwd, filesJson, msg, push, pullFirst] {
+    (void)QtConcurrent::run([self, cwd, filesJson, msg, push, pullFirst, pressed] {
         const auto res = CoreBridge::git::commit(cwd, filesJson, msg, push, pullFirst).toObject();
-        QMetaObject::invokeMethod(qApp, [self, res] {
-            if (!self) return;
-            self->m_commitBtn->setEnabled(true);
-            Busy::set(self->m_commitBtn, false);
+        QMetaObject::invokeMethod(qApp, [self, res, pressed] {
+            if (!self) return; // the buttons went with it
+            for (QPushButton *button : {self->m_commitBtn, self->m_pushBtn}) button->setEnabled(true);
+            Busy::set(pressed, false);
 
             if (res.value(QStringLiteral("success")).toBool()) {
                 if (res.contains(QStringLiteral("pushError"))) {

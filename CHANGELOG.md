@@ -51,6 +51,7 @@ All notable changes to this project will be documented in this file.
 - **Windows:** Ctrl+V pastes a screenshot into Claude Code and `plumcode`, as Alt+V does.
 - **Windows:** an unchecked box no longer looks checked.
 - **Pasted pictures** are listed above the box as [Image #1]; click one to see it.
+- The commit dialog has a **Commit** and a **Commit & Push** button, instead of a push checkbox.
 - **Voice input**: a microphone beside Send. The words go into the box to check, or Send sends them.
   It needs a `pluminate-ai` that takes voice.
 - **Usages** takes the whole preview, and the same button or Esc closes it.

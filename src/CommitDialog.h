@@ -17,14 +17,14 @@ signals:
 private:
     void refreshFiles();
     void generateAiMessage();
-    void doCommit();
+    void doCommit(bool push);
 
     QString m_cwd;
     QListWidget *m_fileList = nullptr;
     QPlainTextEdit *m_msgEdit = nullptr;
     QPushButton *m_aiBtn = nullptr;
-    QCheckBox *m_pushCheck = nullptr;
     QCheckBox *m_pullFirstCheck = nullptr;
     QPushButton *m_commitBtn = nullptr;
+    QPushButton *m_pushBtn = nullptr; // commit, then push
     QLabel *m_statusLabel = nullptr;
 };
