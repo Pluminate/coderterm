@@ -1,12 +1,10 @@
 # Tag-triggered release on the self-hosted runner on the maintainer's Mac (no GitHub-hosted minutes).
 # It only calls the shared release tooling in the Pluminate repo (release-local/release.sh plumterm ...), which builds
 #   .dmg (arm64 + Intel) on the Mac and .deb on the Linux box, then publishes them to this repo's GitHub release.
-# Push a tag such as v1.2.0 to release. Manual runs default to a build without publishing.
+# Manual only: a pushed tag is released by release.yml. Manual runs default to a build without publishing.
 name: Release (local runner)
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
       version: { description: "Version, e.g. 1.2.0", required: true }
@@ -32,11 +30,7 @@ jobs:
           set -euo pipefail
           TOOLS="${PLUMINATE_REPO:-$HOME/Work/pluminate}/release-local/release.sh"
           [ -x "$TOOLS" ] || { echo "release tooling not found at $TOOLS"; exit 1; }
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            V="${GITHUB_REF_NAME#v}"; ARGS=(--publish)
-          else
-            V="$INPUT_VERSION"; ARGS=()
-            [ -z "$INPUT_ONLY" ] || ARGS+=(--only "$INPUT_ONLY")
-            [ "$INPUT_PUBLISH" != true ] || ARGS+=(--publish)
-          fi
+          V="$INPUT_VERSION"; ARGS=()
+          [ -z "$INPUT_ONLY" ] || ARGS+=(--only "$INPUT_ONLY")
+          [ "$INPUT_PUBLISH" != true ] || ARGS+=(--publish)
           "$TOOLS" plumterm "$V" --repo "$GITHUB_WORKSPACE" ${ARGS[@]+"${ARGS[@]}"}

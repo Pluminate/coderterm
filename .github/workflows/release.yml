@@ -1,7 +1,10 @@
 name: Release
 
-# Manual only: tagged releases are built by release-local.yml on the self-hosted runner (GitHub-hosted minutes are not used).
+# Builds the .deb, .dmg and Windows zip on GitHub-hosted runners (free for this public repository) and attaches
+# them to the release of a pushed v* tag. A manual run only builds, and keeps the files as workflow artifacts.
 on:
+  push:
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -117,10 +120,43 @@ jobs:
           name: dmg-${{ matrix.arch }}
           path: dist/*.dmg
 
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build and zip
+        shell: pwsh
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME -replace '^v' } else { "0.0.0" }
+          $env:PLUMTERM_VERSION = $version
+          cmake -S . -B build -A x64
+          if ($LASTEXITCODE) { throw "configure failed" }
+          cmake --build build --config Release --target plumterm --parallel
+          if ($LASTEXITCODE) { throw "build failed" }
+          New-Item -ItemType Directory stage\PlumTerm, dist | Out-Null
+          Copy-Item build\Release\plumterm.exe stage\PlumTerm
+          & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --release --no-translations stage\PlumTerm\plumterm.exe
+          if ($LASTEXITCODE) { throw "windeployqt failed" }
+          Compress-Archive -Path stage\PlumTerm -DestinationPath "dist\PlumTerm-$version-windows-x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: dist/*.zip
+          if-no-files-found: error
+
   release:
     # Publish whatever built: a flaky Mac build must not block the Linux packages.
     if: ${{ always() && github.ref_type == 'tag' && needs.deb.result == 'success' }}
-    needs: [deb, dmg]
+    needs: [deb, dmg, windows]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
@@ -133,4 +169,5 @@ jobs:
           files: |
             dist/*.deb
             dist/*.dmg
+            dist/*.zip
           generate_release_notes: true
