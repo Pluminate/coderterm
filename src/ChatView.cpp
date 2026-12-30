@@ -23,6 +23,9 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QLocalSocket>
+#include <QMessageBox>
+#include <QSvgRenderer>
+#include <QStyle>
 #include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -905,6 +908,21 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_input->onSubmit = [this] { submit(); };
     m_input->onFiles = [this](const QStringList &files) { attach(files); };
     m_input->onKey = [this](QKeyEvent *e) {
+        // Ctrl+R records, as in the terminal; on a Mac that is Control, not Command.
+#ifdef Q_OS_MACOS
+        const Qt::KeyboardModifier control = Qt::MetaModifier;
+#else
+        const Qt::KeyboardModifier control = Qt::ControlModifier;
+#endif
+        if (e->key() == Qt::Key_R && e->modifiers() == control && !m_mic->isHidden()) {
+            toggleVoice();
+            return true;
+        }
+        if (e->key() == Qt::Key_Escape && (m_voice == "recording" || m_voice == "transcribing")) { // not the run
+            m_sendHeard = false;
+            send({{"type", "voice"}, {"action", "cancel"}});
+            return true;
+        }
         if (e->key() == Qt::Key_Escape) {
             if (!m_commands->isHidden()) m_commands->hide();
             else if (m_running) send({{"type", "stop"}});
@@ -971,6 +989,20 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     connect(m_optionsButton, &QToolButton::clicked, this, [this] { showOptions(); });
     tools->addWidget(m_optionsButton);
     tools->addStretch();
+    // Shown when the program takes voice; it does the recording, and writes down what was said.
+    m_mic = new QToolButton(m_composer);
+    m_mic->setObjectName(QStringLiteral("mic"));
+    m_mic->setCursor(Qt::PointingHandCursor);
+    m_mic->setFocusPolicy(Qt::NoFocus);
+    m_mic->setFixedSize(32, 32);
+    m_mic->setIconSize(QSize(18, 18));
+    m_mic->hide();
+    m_voiceClock = new QTimer(this);
+    m_voiceClock->setInterval(500);
+    connect(m_voiceClock, &QTimer::timeout, this, [this] { voiceButton(); });
+    connect(m_mic, &QToolButton::clicked, this, [this] { toggleVoice(); focusInput(); });
+    tools->addWidget(m_mic);
+    voiceButton();
     m_send = new QPushButton(QStringLiteral("Send  ↵"), m_composer);
     m_send->setObjectName(QStringLiteral("primary"));
     m_send->setCursor(Qt::PointingHandCursor);
@@ -1013,7 +1045,87 @@ void ChatView::send(const QJsonObject &message) {
     emit sent(message);
 }
 
+void ChatView::toggleVoice() {
+    if (m_voice == "idle") send({{"type", "voice"}, {"action", "start"}});
+    else if (m_voice == "recording") send({{"type", "voice"}, {"action", "stop"}});
+}
+
+void ChatView::showVoice(const QJsonObject &voice) {
+    const QString before = std::exchange(m_voice, voice.value("status").toString());
+    m_voicePercent = voice.value("percent").toInt();
+    if (m_voice == "recording") {
+        m_voiceStarted = QDateTime::currentMSecsSinceEpoch();
+        m_voiceClock->start();
+    } else {
+        m_voiceClock->stop();
+    }
+    voiceButton();
+    if (const QString heard = voice.value("text").toString(); !heard.isEmpty()) {
+        // Where the cursor is, with a space from what is already there.
+        const QString typed = m_input->toPlainText().left(m_input->textCursor().position());
+        m_input->insertPlainText((typed.isEmpty() || typed.back().isSpace() ? QString() : QStringLiteral(" ")) + heard);
+        if (std::exchange(m_sendHeard, false)) submit();
+    }
+    if (m_voice == "idle") m_sendHeard = false;
+    const QString problem = voice.value("problem").toString();
+    if (problem.isEmpty() && !(voice.value("downloaded").toBool() && before == "downloading")) return;
+    auto *box = new QMessageBox(this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setObjectName(QStringLiteral("voiceProblem"));
+    box->setWindowTitle(QStringLiteral("Voice input"));
+    if (problem.isEmpty()) {
+        box->setText(QStringLiteral("The speech model is downloaded. Click the microphone and speak."));
+    } else if (voice.value("download").toBool()) {
+        box->setText(QStringLiteral("Voice input needs a speech model, about 148 MB. It is fetched once, and what you say "
+                                    "never leaves this computer."));
+        QPushButton *get = box->addButton(QStringLiteral("Download"), QMessageBox::AcceptRole);
+        box->addButton(QStringLiteral("Not now"), QMessageBox::RejectRole);
+        connect(box, &QMessageBox::finished, this, [this, box, get] {
+            if (box->clickedButton() == get) send({{"type", "voice"}, {"action", "download"}});
+        });
+    } else {
+        box->setText(problem);
+    }
+    box->open();
+}
+
+void ChatView::voiceButton() {
+    const bool recording = m_voice == "recording";
+    const QByteArray shape = recording
+        ? "<rect x='6' y='6' width='8' height='8' rx='1.5' fill='#ffffff'/>"
+        : "<rect x='7.5' y='2.5' width='5' height='9' rx='2.5'/><path d='M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5M7.5 17.5h5'/>";
+    QSvgRenderer renderer(QByteArray("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='#8b919c' "
+                                     "stroke-width='1.6' stroke-linecap='round'>") + (recording ? "<g stroke='none'>" + shape + "</g>" : shape) + "</svg>");
+    QPixmap pixmap(54, 54);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    renderer.render(&painter);
+    painter.end();
+    m_mic->setIcon(QIcon(pixmap));
+    m_mic->setEnabled(m_voice == "idle" || recording);
+    m_mic->setProperty("recording", recording);
+    m_mic->style()->unpolish(m_mic); // the style sheet looks at the property
+    m_mic->style()->polish(m_mic);
+    m_mic->setToolTip(recording ? QStringLiteral("Finish: the words go into the box") : QStringLiteral("Speak (Ctrl+R)"));
+    QString hint = QStringLiteral("Ask anything…");
+    if (recording) {
+        const qint64 seconds = (QDateTime::currentMSecsSinceEpoch() - m_voiceStarted) / 1000;
+        hint = QStringLiteral("Listening… %1:%2  ·  Esc cancels")
+                   .arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0'));
+    } else if (m_voice == "transcribing") {
+        hint = QStringLiteral("Transcribing…");
+    } else if (m_voice == "downloading") {
+        hint = QStringLiteral("Downloading the speech model… %1%").arg(m_voicePercent);
+    }
+    if (m_input) m_input->setPlaceholderText(hint);
+}
+
 void ChatView::submit() {
+    if (m_voice == "recording" || m_voice == "transcribing") { // sent once it is written down
+        m_sendHeard = true;
+        if (m_voice == "recording") send({{"type", "voice"}, {"action", "stop"}});
+        return;
+    }
     const QString text = m_input->toPlainText().trimmed();
     if (text.isEmpty() && m_files.isEmpty()) return;
     send({{"type", "send"}, {"text", text}, {"images", QJsonArray::fromStringList(m_files)}});
@@ -1066,6 +1178,8 @@ void ChatView::receive(const QJsonObject &message) {
         m_ask->show();
         m_statusBar->hide(); // nothing runs until it is answered
         emit attentionRequested();
+    } else if (type == QLatin1String("voice")) {
+        showVoice(message);
     } else if (type == QLatin1String("pick")) {
         pick(message.value("what").toString());
     } else if (type == QLatin1String("draft")) {
@@ -1221,6 +1335,7 @@ bool ChatView::clickCross(QMouseEvent *e) {
 
 void ChatView::showState(const QJsonObject &state) {
     m_state = state;
+    m_mic->setVisible(state.value("voice").toBool()); // an older pluminate-ai cannot
     m_titleText = state.value("title").toString();
     elide(m_title, m_titleText);
     m_title->setToolTip(state.value("rename").toBool() && !state.value("session").toString().isEmpty()
@@ -2010,6 +2125,9 @@ void ChatView::restyle() {
         "QToolButton:hover { background: @hover; color: @text; }"
         "QPushButton#primary { background: #2563eb; color: #ffffff; border: none; border-radius: 7px; padding: 7px 16px; font-weight: 600; }"
         "QPushButton#primary:hover { background: #1d4ed8; }"
+        "QToolButton#mic { background: transparent; border: 1px solid @edge; border-radius: 16px; padding: 0; }"
+        "QToolButton#mic:hover { border-color: @accent; }"
+        "QToolButton#mic[recording=\"true\"] { background: #dc2626; border-color: #dc2626; }"
         "QPushButton#plain, QPushButton#newChat { background: transparent; color: @text; border: 1px solid @edge; border-radius: 7px; padding: 6px 12px; }"
         "QPushButton#plain:hover, QPushButton#newChat:hover { background: @hover; border-color: @accent; }"
         "QPushButton#file { background: transparent; border: none; border-radius: 6px; color: @text; text-align: left; padding: 4px 6px; font-family: Menlo, Consolas, monospace; font-size: 12px; }"

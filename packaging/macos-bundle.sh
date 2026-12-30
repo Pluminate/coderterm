@@ -38,6 +38,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>A program running in PlumTerm records your voice, when you ask it to.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>A program running in PlumTerm writes down what you said, on this Mac.</string>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <key>NSServices</key><array>
     <dict>
@@ -69,8 +71,9 @@ if [ -n "${SIGN_IDENTITY:-}" ]; then
   while IFS= read -r f; do
     codesign "${FLAGS[@]}" "$f"
   done < <(find "$APP/Contents/Frameworks" -name '*.framework' -maxdepth 1 2>/dev/null)
-  codesign "${FLAGS[@]}" "$APP/Contents/MacOS/plumterm"
-  codesign "${FLAGS[@]}" "$APP"
+  ENTITLEMENTS="$ROOT/packaging/macos-entitlements.plist" # the hardened runtime needs it for the microphone
+  codesign "${FLAGS[@]}" --entitlements "$ENTITLEMENTS" "$APP/Contents/MacOS/plumterm"
+  codesign "${FLAGS[@]}" --entitlements "$ENTITLEMENTS" "$APP"
   codesign --verify --deep --strict --verbose=2 "$APP"
 else
   echo "==> Signing ad-hoc..."

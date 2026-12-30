@@ -77,6 +77,9 @@ private:
     void renameShown();
     void finishRename(bool keep);
     void submit();
+    void toggleVoice();                      // the microphone button: record, or finish recording
+    void showVoice(const QJsonObject &voice); // what the program says of it
+    void voiceButton();                      // the button and the box's hint, for where voice has got to
     void showState(const QJsonObject &state);
     void showSessions();
     bool clickCross(QMouseEvent *e);
@@ -139,6 +142,12 @@ private:
     QStringList m_stepKinds;
     bool m_dark;
     int m_paneWidth = 0;
+    QToolButton *m_mic = nullptr;
+    QString m_voice = QStringLiteral("idle"); // recording, transcribing or downloading, as the program says
+    int m_voicePercent = 0;
+    bool m_sendHeard = false; // Send was pressed while speaking: what is heard goes straight off
+    QTimer *m_voiceClock = nullptr;
+    qint64 m_voiceStarted = 0;
     int m_sidebarWidth = 0;
     QString m_fontApplied; // family and size
 

@@ -766,6 +766,32 @@ private slots:
         QCOMPARE(resized.count(), 1);
     }
 
+    void whatIsSaidGoesIntoTheBox() {
+        ChatView chat(nullptr, true);
+        chat.resize(1100, 700);
+        chat.show();
+        auto *mic = chat.findChild<QToolButton *>(QStringLiteral("mic"));
+        auto *input = chat.findChildren<QPlainTextEdit *>().first();
+        chat.receive({{"type", "state"}});
+        QVERIFY(mic && mic->isHidden()); // a pluminate-ai without voice
+        chat.receive({{"type", "state"}, {"voice", true}});
+        QVERIFY(!mic->isHidden());
+        chat.receive({{"type", "voice"}, {"status", "recording"}});
+        QVERIFY(mic->property("recording").toBool());
+        QVERIFY(input->placeholderText().startsWith("Listening"));
+        input->setPlainText("Please");
+        input->moveCursor(QTextCursor::End);
+        chat.receive({{"type", "voice"}, {"status", "transcribing"}});
+        QVERIFY(!mic->isEnabled());
+        chat.receive({{"type", "voice"}, {"status", "idle"}, {"text", "explain this"}});
+        QCOMPARE(input->toPlainText(), QStringLiteral("Please explain this")); // to check, not yet sent
+        QVERIFY(mic->isEnabled() && !mic->property("recording").toBool());
+        chat.receive({{"type", "voice"}, {"status", "idle"}, {"problem", "No speech heard."}});
+        auto *box = chat.findChild<QMessageBox *>("voiceProblem");
+        QVERIFY(box && box->text() == "No speech heard.");
+        box->close();
+    }
+
     void aFileInAReplyOpensBesideIt() {
         QTemporaryDir tmp;
         QDir(tmp.path()).mkpath(QStringLiteral("src"));

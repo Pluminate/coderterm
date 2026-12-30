@@ -133,6 +133,10 @@ target_link_libraries(panesplitter_test PRIVATE plumterm_engine Qt6::Widgets Qt6
 add_test(NAME panesplitter COMMAND panesplitter_test)
 set_tests_properties(panesplitter PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+if(APPLE)
+  target_link_options(plumterm PRIVATE "LINKER:-sectcreate,__TEXT,__info_plist,${CMAKE_CURRENT_SOURCE_DIR}/packaging/macos-dev-Info.plist")
+endif()
+
 add_test(NAME core_rust COMMAND cargo test --manifest-path ${TP_CORE_DIR}/Cargo.toml)
 add_test(NAME engine_rust COMMAND cargo test --manifest-path ${CMAKE_CURRENT_SOURCE_DIR}/engine/pty/Cargo.toml
   --target-dir ${CMAKE_CURRENT_BINARY_DIR}/cargo-engine)
