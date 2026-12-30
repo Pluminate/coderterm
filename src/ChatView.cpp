@@ -1707,7 +1707,7 @@ void ChatView::restyle() {
         "#pane QTabBar::tab { background: transparent; color: @muted; padding: 5px 9px; border: none; border-bottom: 2px solid transparent; font-size: 12px; }"
         "#pane QTabBar::tab:selected { color: @text; border-bottom-color: @accent; }"
         "#pane QListWidget { font-size: 12px; }"
-        "#pane QListWidget#paneTrace { font-family: Menlo, Consolas, monospace; font-size: 11px; }"
+        "QTextEdit#paneTrace { background: transparent; color: @text; font-family: Menlo, Consolas, monospace; font-size: 11px; selection-background-color: #2563eb; selection-color: #ffffff; }"
         "#pane QListWidget::item { padding: 4px 6px; }"
         "#turns { background: transparent; }"
         "#paneActivity { background: transparent; }"

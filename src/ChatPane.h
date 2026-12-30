@@ -10,6 +10,7 @@
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTextBrowser>
+#include <QTextEdit>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <functional>
@@ -57,10 +58,13 @@ public:
 
         m_talk = new ChatActivity();
 
-        m_activity = new QListWidget();
+        // Text rather than a list, so that any part of it can be selected and copied.
+        m_activity = new QTextEdit();
         m_activity->setObjectName(QStringLiteral("paneTrace"));
-        m_activity->setTextElideMode(Qt::ElideRight);
-        m_activity->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        m_activity->setReadOnly(true);
+        m_activity->setAcceptRichText(false);
+        m_activity->setFrameShape(QFrame::NoFrame);
+        m_activity->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
 
         m_tabs->addTab(changes, QStringLiteral("Changes"));
         m_tabs->addTab(m_media, QStringLiteral("Media"));
@@ -128,29 +132,29 @@ public:
             }
         }
         if (activity != m_activityData) {
+            // What is only new is added at the end, so a selection stays.
+            bool grew = activity.size() >= m_activityData.size();
+            for (qsizetype i = 0; grew && i < m_activityData.size(); ++i) grew = activity[i] == m_activityData[i];
+            const qsizetype from = grew ? m_activityData.size() : 0;
             m_activityData = activity;
             QScrollBar *bar = m_activity->verticalScrollBar();
             const int scrolled = bar->value();
             const bool following = scrolled >= bar->maximum();
-            m_activity->clear();
-            for (const QJsonValue &v : activity) {
-                auto *item = new QListWidgetItem(v.toString().simplified(), m_activity);
-                item->setToolTip(v.toString());
-            }
-            if (following) m_activity->scrollToBottom();
-            else bar->setValue(scrolled);
+            if (!grew) m_activity->clear();
+            for (qsizetype i = from; i < activity.size(); ++i) m_activity->append(activity[i].toString().simplified());
+            bar->setValue(following ? bar->maximum() : scrolled);
         }
 
-        const QListWidget *lists[] = {m_files, m_media, m_activity};
+        const int counts[] = {m_files->count(), m_media->count(), int(m_activityData.size())};
         const char *names[] = {"Changes", "Media", "Trace"};
         const int tab[] = {0, 1, 3};
         for (int i = 0; i < 3; ++i)
-            m_tabs->setTabText(tab[i], QStringLiteral("%1 (%2)").arg(QLatin1String(names[i])).arg(lists[i]->count()));
+            m_tabs->setTabText(tab[i], QStringLiteral("%1 (%2)").arg(QLatin1String(names[i])).arg(counts[i]));
         // The first thing there is to see comes up by itself.
         // Not from under someone reading a file or the conversation.
         const bool reading = m_tabs->currentWidget() == m_talk || (m_preview && m_tabs->currentWidget() == m_preview);
         for (int i = 0; wasEmpty && !reading && i < 3; ++i) {
-            if (lists[i]->count()) { m_tabs->setCurrentIndex(tab[i]); break; }
+            if (counts[i]) { m_tabs->setCurrentIndex(tab[i]); break; }
         }
     }
 
@@ -163,7 +167,7 @@ public:
     }
 
 private:
-    bool hasSide() const { return m_files->count() + m_media->count() + m_activity->count() > 0; }
+    bool hasSide() const { return m_files->count() + m_media->count() + m_activityData.size() > 0; }
 
     ChatActivity *m_talk = nullptr; // what was asked and answered
     DiffHtml m_render;
@@ -171,6 +175,7 @@ private:
     QString m_shown;
     QWidget *m_preview = nullptr; // the File tab, while it is open
     QTabWidget *m_tabs = nullptr;
-    QListWidget *m_files = nullptr, *m_media = nullptr, *m_activity = nullptr;
+    QListWidget *m_files = nullptr, *m_media = nullptr;
+    QTextEdit *m_activity = nullptr;
     QTextBrowser *m_diff = nullptr;
 };

@@ -365,6 +365,22 @@ private slots:
         TextFont::set({}, TextFont::kDefaultSize);
     }
 
+    void traceLinesCanBeSelectedAndCopied() {
+        ChatView chat(nullptr, true);
+        chat.resize(1100, 700);
+        chat.show();
+        chat.receive({{"type", "side"}, {"activity", QJsonArray{"Run ls", "Read a.txt"}}});
+        auto *trace = chat.findChild<QTextEdit *>(QStringLiteral("paneTrace"));
+        QVERIFY(trace);
+        QTextCursor cursor = trace->document()->find(QStringLiteral("Run ls"));
+        trace->setTextCursor(cursor);
+        chat.receive({{"type", "side"}, {"activity", QJsonArray{"Run ls", "Read a.txt", "Run pwd"}}});
+        QCOMPARE(trace->textCursor().selectedText(), QStringLiteral("Run ls")); // still selected
+        trace->copy();
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("Run ls"));
+        QCOMPARE(trace->toPlainText(), QStringLiteral("Run ls\nRead a.txt\nRun pwd"));
+    }
+
     void aFileInAReplyOpensBesideIt() {
         QTemporaryDir tmp;
         QDir(tmp.path()).mkpath(QStringLiteral("src"));
