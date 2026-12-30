@@ -1,9 +1,11 @@
 #pragma once
+// Terminal engine, part of PlumTerm: change it only from the PlumTerm repository.
 
 #include <QPointer>
 #include <QSplitter>
 #include <QSplitterHandle>
 #include <QVector>
+#include <functional>
 
 class PaneSplitter;
 
@@ -50,6 +52,15 @@ public:
     // parent, two children each), rotate the 2x2 grid: columns-of-rows becomes
     // rows-of-columns and vice versa. Pane widgets are reparented, not recreated.
     static bool flipAligned(PaneSplitter *a, PaneSplitter *b);
+
+    // Splitting and closing.
+
+    // Put `pane` and a new one, built by `make`, in a splitter where `pane` was. Returns the new widget.
+    static QWidget *split(QWidget *pane, Qt::Orientation o, const std::function<QWidget *(QWidget *parent)> &make);
+    // Delete a pane and collapse the splitter it leaves with one child.
+    static void remove(QWidget *pane);
+    // The edge of `dst` nearest to a global position; false when the position is outside it.
+    static bool edgeAt(const QWidget *dst, const QPoint &globalPos, Qt::Edge *edge);
 
     // Moving panes. Widgets are reparented, never recreated, so shells survive.
 

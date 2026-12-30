@@ -46,7 +46,7 @@ public:
     void runBackgroundTask(const QString &cmd);
     void showTaskOutput();
     void stopBackgroundTask();
-    void openCommitDialog();
+    void openCommitDialog(const QString &folder = {}); // empty: the shell's folder
 
 signals:
     void activated(TerminalPane *pane);

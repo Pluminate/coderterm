@@ -13,7 +13,11 @@ Modeled on ~/Work/pluminate. Plan: see the approved migration plan.
 ```
 
 - Core never references Qt. Callbacks arrive on reader threads; `CoreBridge` re-posts to the GUI thread.
-- `TerminalScreen.{h,cpp}` and `pty.rs` were copied from pluminate (`pluminate-free/modules/terminal`), symbols renamed `pl_` -> `tp_`.
+- `engine/` is the terminal engine, shared with the Pluminate IDE (which builds it from a checkout next to its own):
+  `engine/qt/` (screen, view, file links, split operations) and `engine/pty/` (Rust crate, `te_` C ABI).
+  It must not use `CoreBridge`, `MenuStyle` or anything else from `src/`; the app supplies those through
+  `TerminalView::Host` (`src/EngineHost.cpp`). Change it only from this repository. A change to its API can break
+  the IDE, so build the IDE and run its `terminal` test too.
 - Settings/session JSON schemas stay compatible with the Electron app.
 
 ## Build / test

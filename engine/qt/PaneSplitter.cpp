@@ -277,3 +277,46 @@ void SplitHandle::mouseReleaseEvent(QMouseEvent *e) {
     }
     QSplitterHandle::mouseReleaseEvent(e);
 }
+
+QWidget *PaneSplitter::split(QWidget *pane, Qt::Orientation o, const std::function<QWidget *(QWidget *)> &make) {
+    auto *splitter = new PaneSplitter(o);
+    splitter->setChildrenCollapsible(false);
+    QWidget *added = make(splitter);
+
+    QWidget *parentWidget = pane->parentWidget();
+    if (auto *parentSplit = qobject_cast<QSplitter *>(parentWidget)) {
+        const int idx = parentSplit->indexOf(pane);
+        const QList<int> oldSizes = parentSplit->sizes();
+        parentSplit->replaceWidget(idx, splitter);
+        splitter->addWidget(pane);
+        splitter->addWidget(added);
+        parentSplit->setSizes(oldSizes);
+    } else if (parentWidget && parentWidget->layout()) {
+        parentWidget->layout()->replaceWidget(pane, splitter);
+        splitter->addWidget(pane);
+        splitter->addWidget(added);
+    }
+
+    const int half = (o == Qt::Horizontal ? splitter->width() : splitter->height()) / 2;
+    splitter->setSizes({std::max(100, half), std::max(100, half)});
+    return added;
+}
+
+void PaneSplitter::remove(QWidget *pane) {
+    auto *parentSplit = qobject_cast<QSplitter *>(pane->parentWidget());
+    pane->setParent(nullptr);
+    pane->deleteLater();
+    collapse(parentSplit);
+}
+
+bool PaneSplitter::edgeAt(const QWidget *dst, const QPoint &globalPos, Qt::Edge *edge) {
+    const QPoint local = dst->mapFromGlobal(globalPos);
+    if (!dst->rect().contains(local)) return false;
+    // Nearest edge, relative to the pane's size.
+    const double x = double(local.x()) / std::max(1, dst->width());
+    const double y = double(local.y()) / std::max(1, dst->height());
+    const double nearest = std::min({x, 1 - x, y, 1 - y});
+    *edge = nearest == x ? Qt::LeftEdge : nearest == 1 - x ? Qt::RightEdge
+          : nearest == y ? Qt::TopEdge : Qt::BottomEdge;
+    return true;
+}

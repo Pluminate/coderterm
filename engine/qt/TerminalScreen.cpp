@@ -49,6 +49,21 @@ QVector<int> parseCsiParams(const QByteArray &raw) {
     return out;
 }
 
+QColor softenDarkBgForLightTheme(const QColor &c) {
+    const int r = c.red(), g = c.green(), b = c.blue();
+    const int hi = std::max({r, g, b});
+    const int lo = std::min({r, g, b});
+    // Dark neutral colors (black / charcoal / dark gray) used by dark-themed TUIs for
+    // chat sent lines or pasted/copied blocks look jarring on a white light-theme terminal.
+    // Remap them to a subtle light gray while preserving saturated colored backgrounds.
+    if (hi <= 115 && (hi - lo) <= 24) {
+        const int lum = (r + g + b) / 3;
+        const int lightGray = std::clamp(224 + (lum * 20) / 115, 224, 244);
+        return QColor(lightGray, lightGray, lightGray);
+    }
+    return c;
+}
+
 }  // namespace
 
 TerminalScreen::TerminalScreen(int cols, int rows) {
@@ -363,10 +378,20 @@ QColor TerminalScreen::resolveColor(const ColorSpec &spec, bool dark, bool isFor
         return isForeground
                    ? (dark ? QColor(0xdf, 0xe1, 0xe5) : QColor(0x1f, 0x23, 0x28))
                    : (dark ? QColor(0x1e, 0x1f, 0x22) : QColor(0xff, 0xff, 0xff));
-    case ColorKind::Indexed:
-        return QColor::fromRgb(indexedColor256(spec.index, dark));
-    case ColorKind::Rgb:
-        return QColor(spec.r, spec.g, spec.b);
+    case ColorKind::Indexed: {
+        QColor c = QColor::fromRgb(indexedColor256(spec.index, dark));
+        if (!dark && !isForeground) {
+            if (spec.index == 0) return QColor(0xe6, 0xe9, 0xef);
+            if (spec.index == 8) return QColor(0xee, 0xf1, 0xf5);
+            return softenDarkBgForLightTheme(c);
+        }
+        return c;
+    }
+    case ColorKind::Rgb: {
+        QColor c(spec.r, spec.g, spec.b);
+        if (!dark && !isForeground) return softenDarkBgForLightTheme(c);
+        return c;
+    }
     }
     return QColor(0xdf, 0xe1, 0xe5);
 }
@@ -1119,6 +1144,14 @@ void TerminalScreen::dispatchOsc() {
     if (semi < 0) return;
     const QByteArray code = m_oscBuf.left(semi);
     const QString payload = QString::fromUtf8(m_oscBuf.mid(semi + 1));
+    if ((code == "10" || code == "11") && payload == QLatin1String("?")) {
+        if (m_reply) {
+            const char *rgb = code == "10" ? (m_dark ? "dfdf/e1e1/e5e5" : "1f1f/2323/2828")
+                                           : (m_dark ? "1e1e/1f1f/2222" : "ffff/ffff/ffff");
+            m_reply("\x1b]" + code + ";rgb:" + rgb + "\x1b\\");
+        }
+        return;
+    }
     if (code == "0" || code == "2") {
         if (m_onTitle) m_onTitle(payload);
     } else if (code == "9") {

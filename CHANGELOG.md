@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 ---
 
 ## [Unreleased]
+- pluminate-ai chat: a right pane with the changes, media and activity of the session.
+- pluminate-ai chat: a run of tool calls folds into one line that opens on a click.
+- pluminate-ai chat: search your sessions; closed ones are under History. A × closes an open session or removes one from History (needs an up-to-date pluminate-ai).
+- pluminate-ai chat: queued messages show in gray, with ✎ to edit them in the message box and ✕ to remove them.
+- pluminate-ai chat: Pull, Commit and Push buttons; Commit opens the commit dialog.
+- pluminate-ai chat: add and remove your own options.
+- pluminate-ai chat: a ✕ button, which asks first, replaces "Back to terminal".
+- Removed the "+" from "New chat".
+- pluminate-ai chat: working sessions show a spinner in the sidebar instead of a dot.
 - Dropdown lists widen to fit their entries, so names are no longer cut to "Clau…Code".
 
 ---

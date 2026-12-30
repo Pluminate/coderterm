@@ -1,21 +1,27 @@
 #pragma once
 #include <QHash>
+#include <QJsonArray>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QPointer>
 #include <QTimer>
 #include <QWidget>
+#include <optional>
 
 class ComboBox;
 class QFrame;
 class QLabel;
+class QLineEdit;
 class QListWidget;
 class QLocalSocket;
+class QMouseEvent;
 class QPushButton;
 class QScrollArea;
 class QToolButton;
 class QVBoxLayout;
 class ChatInput;
 class ChatText;
+class ChatPane;
 
 // pluminate-ai's chat drawn with widgets: its sessions, the transcript, and a box to type in. The
 // program stays in the pane's terminal underneath and says what to show (see its cli/NativeChat.h).
@@ -36,6 +42,7 @@ public:
 signals:
     void activated(); // the user is working in here
     void closed();    // the program has gone
+    void commitRequested(const QString &folder);
     void attentionRequested();
     void sent(const QJsonObject &message);
 
@@ -48,6 +55,8 @@ private:
     void send(const QJsonObject &message);
     void submit();
     void showState(const QJsonObject &state);
+    void showSessions();
+    bool clickCross(QMouseEvent *e);
     void addItem(const QJsonObject &item);
     void addDelta(const QString &text);
     void flushDelta();
@@ -59,23 +68,49 @@ private:
     void showCommands();
     void pick(const QString &what);
     void showOptions();
+    void askForOption();
+    void confirmClose();
+    void showGit();
+    void addStep(const QString &title);
+    void layoutPane();
+    void showQueue();
     void setRunning(bool running);
+    void spin(); // one frame of the spinner on the sessions that are working
     void layoutForWidth();
     void restyle();
 
     QPointer<QLocalSocket> m_socket;
+    ChatPane *m_pane = nullptr;
+    QToolButton *m_paneButton = nullptr;
+    std::optional<bool> m_paneAsked; // unset: it opens by itself for changes and media in a wide view
+    QPointer<QWidget> m_confirm;      // "Close this chat?", while it is asked
+    bool m_sidebarAsked = false;      // opened by hand, so it stays while there is any room
+    QToolButton *m_gitMenu = nullptr; // stands in for the three git buttons in a narrow view
+    // The run of tool calls still being added to, shown as one line until opened.
+    QPointer<QPushButton> m_steps;
+    QPointer<QWidget> m_stepLines;
+    QHash<QString, int> m_stepCounts;
+    QStringList m_stepKinds;
     bool m_dark;
 
     QToolButton *m_sidebarButton = nullptr;
     QLabel *m_title = nullptr;
     QLabel *m_project = nullptr;
+    QPushButton *m_pull = nullptr;
+    QPushButton *m_commit = nullptr;
+    QPushButton *m_push = nullptr;
     QWidget *m_sidebar = nullptr;
+    QLineEdit *m_search = nullptr;
     QListWidget *m_sessions = nullptr;
+    QJsonArray m_rows;    // what m_sessions shows
+    QString m_crossed;    // the session whose × is pressed
+    bool m_historyOpen = false;
     QScrollArea *m_scroll = nullptr;
     QVBoxLayout *m_items = nullptr;
     QWidget *m_empty = nullptr;
     QWidget *m_statusBar = nullptr;
     QLabel *m_status = nullptr;
+    QVBoxLayout *m_queued = nullptr; // prompts waiting their turn
     QFrame *m_ask = nullptr;
     QLabel *m_question = nullptr;
     QListWidget *m_commands = nullptr;
@@ -90,11 +125,14 @@ private:
     QLabel *m_hint = nullptr;
 
     QJsonObject m_state;
+    QJsonArray m_shownQueue;
     QStringList m_files;
     QPointer<ChatText> m_live; // the reply being written
     QString m_liveText;
     QTimer m_flush;
     QTimer m_clock;
+    QTimer m_spin;
+    int m_angle = 0;
     qint64 m_startedMs = 0;
     bool m_running = false;
     bool m_follow = true;

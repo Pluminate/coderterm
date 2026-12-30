@@ -10,14 +10,6 @@ extern "C" {
 
 const char *tp_core_version(void); // static string, do not free
 
-typedef void (*tp_data_cb)(void *user, uint64_t id, const uint8_t *data, size_t len);
-typedef void (*tp_exit_cb)(void *user, uint64_t id);
-uint64_t tp_pty_spawn(const char *cwd, uint16_t cols, uint16_t rows, tp_data_cb on_data, tp_exit_cb on_exit, void *user); // 0 on failure
-void tp_pty_write(uint64_t id, const uint8_t *data, size_t len);
-void tp_pty_resize(uint64_t id, uint16_t cols, uint16_t rows);
-void tp_pty_kill(uint64_t id);
-char *tp_pty_cwd(uint64_t id); // shell working directory or NULL; free with tp_string_free
-int tp_pty_has_foreground_process(uint64_t id); // 1 if a foreground child process is running
 char *tp_pty_ai_restore_command(uint64_t id);   // resumes the foreground AI CLI session, or NULL
 
 // ---- Strings returned as `char *` are owned by the caller: free with tp_string_free. ----

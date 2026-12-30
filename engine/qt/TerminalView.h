@@ -1,11 +1,18 @@
 #pragma once
+// Terminal engine, part of PlumTerm: change it only from the PlumTerm repository.
 #include <cstdint>
+#include <functional>
+#include <QIcon>
 #include <QElapsedTimer>
 #include <QFont>
 #include <QPoint>
 #include <QTimer>
+#include <QStringList>
 #include <QWidget>
 
+class QMenu;
+
+#include "FileLinks.h"
 #include "InputUndo.h"
 #include "TerminalScreen.h"
 
@@ -14,6 +21,16 @@
 class TerminalView : public QWidget {
     Q_OBJECT
 public:
+    // What the application supplies to every view. The defaults do nothing.
+    struct Host {
+        std::function<void(QMenu *, bool dark)> styleMenu = [](QMenu *, bool) {};
+        // name: copy, paste, selectAll, clear, splitRight, splitDown
+        std::function<QIcon(const char *name, bool dark)> menuIcon = [](const char *, bool) { return QIcon(); };
+        std::function<QString(uint64_t pty)> aiRestoreCommand = [](uint64_t) { return QString(); };
+        std::function<QString()> lastShellCommand = [] { return QString(); };
+    };
+    static void setHost(Host h);
+
     explicit TerminalView(bool dark = true, QWidget *parent = nullptr);
     ~TerminalView() override;
 
@@ -41,6 +58,17 @@ public:
     QByteArray encodeKey(QKeyEvent *e) const;
 
     void setDark(bool dark);
+    bool isDark() const { return m_dark; }
+    // Make file references clickable (fileLinkActivated). Off until called.
+    void setFileLinkDirs(const QStringList &dirs) { m_fileLinks = true; m_linkDirs = dirs; }
+    // Names the temporary files that pasted or dropped images are saved to: <tag>-paste-*.png.
+    void setTempFileTag(const QString &tag) { m_tempTag = tag; }
+    // Send arrow keys for the wheel in full-screen apps that did not ask for it (DECSET 1007).
+    void setAlwaysAlternateScroll(bool on) { m_alwaysAlternateScroll = on; }
+    // Whether a program in the foreground should be left to read an image from the clipboard itself.
+    virtual bool isBusy() const { return hasForegroundProcess(); }
+    // The right-click menu; the caller owns it.
+    virtual QMenu *buildContextMenu();
     void setTermFont(const QFont &font);
     void setBeepOnBell(bool on) { m_beepOnBell = on; }
     void setBackground(const QColor &bg) { m_bgOverride = bg; update(); }  // invalid = theme default
@@ -75,12 +103,17 @@ signals:
     void output(const QByteArray &bytes);  // raw PTY output, for mirroring
     void activated();
     void splitRequested(bool right);
+    void input(const QByteArray &bytes);  // everything sent to the shell
+    void finished();                      // the shell process ended
+    void spawnFailed();                   // the shell never started
+    void fileLinkActivated(const QString &filePath, int line, int column);
 
 protected:
     void paintEvent(QPaintEvent *e) override;
     void resizeEvent(QResizeEvent *e) override;
     void keyPressEvent(QKeyEvent *e) override;
     void keyReleaseEvent(QKeyEvent *e) override;
+    void leaveEvent(QEvent *e) override;
     void inputMethodEvent(QInputMethodEvent *e) override;
     QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
     bool focusNextPrevChild(bool next) override;
@@ -96,10 +129,12 @@ protected:
     void dropEvent(QDropEvent *e) override;
 
 private:
+    static Host &host();
+
+    FileLink fileLinkAt(const QPointF &pos) const;
     void updateLinkCursor(const QPointF &pos, bool linkModifier);
     void refreshLinkCursor(bool linkModifier);
 
-    struct Ctx;  // heap state handed to the PTY callbacks
     static void onData(void *user, uint64_t id, const uint8_t *data, size_t len);
     static void onExit(void *user, uint64_t id);
 
@@ -134,7 +169,13 @@ private:
     QString m_oscCwd;
     bool m_startRequested = false;
     uint64_t m_pty = 0;
-    Ctx *m_ctx = nullptr;
+    uintptr_t m_token = 0;      // identifies this view to the PTY reader thread
+    bool m_exited = false;      // the shell ended or never started: Enter restarts it
+    bool m_fileLinks = false;
+    bool m_alwaysAlternateScroll = false;
+    QStringList m_linkDirs;
+    FileLink m_hoveredLink;
+    QString m_tempTag = QStringLiteral("plumterm");
 
     int m_scrollOffset = 0;  // 0 = live; >0 = lines scrolled back
     qreal m_wheelCarry = 0.0;

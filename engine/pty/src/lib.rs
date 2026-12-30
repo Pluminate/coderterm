@@ -1,9 +1,10 @@
+//! Terminal engine, part of PlumTerm: change it only from the PlumTerm repository.
 //! Pseudo-terminal sessions. Output is pushed to the host through a C callback
 //! invoked from a reader thread; the host must marshal it onto its own thread.
 
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use std::collections::HashMap;
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{c_char, c_void, CStr, CString};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -27,7 +28,17 @@ fn sessions() -> &'static Mutex<HashMap<u64, Session>> {
 struct User(*mut c_void);
 unsafe impl Send for User {}
 
+static SHELL_OVERRIDE: OnceLock<String> = OnceLock::new();
+
+/// Run this shell instead of the detected one. Set once by the host, before the first spawn.
+pub fn set_shell(path: &str) {
+    let _ = SHELL_OVERRIDE.set(path.into());
+}
+
 fn default_shell() -> String {
+    if let Some(shell) = SHELL_OVERRIDE.get() {
+        return shell.clone();
+    }
     if let Ok(shell) = std::env::var("SHELL") {
         if !shell.is_empty() {
             return shell;
@@ -83,6 +94,46 @@ fn normalize_cwd(cwd: &str) -> String {
     cwd.to_string()
 }
 
+static TERM_PROGRAM: OnceLock<String> = OnceLock::new();
+
+/// The name shells see in TERM_PROGRAM. Set once by the host, before the first spawn.
+pub fn set_term_program(name: &str) {
+    let _ = TERM_PROGRAM.set(name.into());
+}
+
+fn term_program() -> &'static str {
+    TERM_PROGRAM.get().map(String::as_str).unwrap_or("xterm")
+}
+
+/// Process id leading the session's foreground job, when that is not the shell itself.
+#[cfg(unix)]
+pub fn foreground_pid(id: u64) -> Option<u32> {
+    let sessions = sessions().lock().unwrap();
+    let s = sessions.get(&id)?;
+    let pgid = s.master.process_group_leader()?;
+    if pgid <= 0 || Some(pgid as u32) == s.child.process_id() { return None; }
+    Some(pgid as u32)
+}
+
+fn to_c(s: String) -> *mut c_char {
+    CString::new(s).map(CString::into_raw).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn te_string_free(s: *mut c_char) {
+    if !s.is_null() { drop(CString::from_raw(s)); }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn te_set_shell(path: *const c_char) {
+    if let Some(p) = cstr(path) { set_shell(p) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn te_set_term_program(name: *const c_char) {
+    if let Some(n) = cstr(name) { set_term_program(n) }
+}
+
 pub fn spawn(cwd: &str, cols: u16, rows: u16, on_data: DataCb, on_exit: ExitCb, user: *mut c_void) -> Option<u64> {
     let pair = native_pty_system()
         .openpty(PtySize { rows: rows.max(1), cols: cols.max(1), pixel_width: 0, pixel_height: 0 })
@@ -123,7 +174,7 @@ pub fn spawn(cwd: &str, cols: u16, rows: u16, on_data: DataCb, on_exit: ExitCb, 
     cmd.env("COLORTERM", "truecolor");
     // Launched from another terminal, we inherit its identity; macOS would then run Terminal.app's
     // session restore in every pane ("Restored session: ...", "rm: ... .session: No such file").
-    cmd.env("TERM_PROGRAM", "PlumTerm");
+    cmd.env("TERM_PROGRAM", term_program());
     cmd.env_remove("TERM_PROGRAM_VERSION");
     cmd.env_remove("TERM_SESSION_ID");
     let child = pair.slave.spawn_command(cmd).ok()?;
@@ -245,24 +296,8 @@ fn has_child_process(parent_pid: u32) -> bool {
     }
 }
 
-/// Restore command for the AI CLI in the session's foreground, if one is running there.
-#[cfg(unix)]
-pub fn ai_restore_command(id: u64) -> Option<String> {
-    let pid = {
-        let sessions = sessions().lock().unwrap();
-        let s = sessions.get(&id)?;
-        let pgid = s.master.process_group_leader()?;
-        if pgid <= 0 || Some(pgid as u32) == s.child.process_id() { return None; }
-        pgid as u32
-    };
-    crate::aisession::restore_command(&process_argv(pid)?, pid, &crate::aisession::claude_dir())
-}
-
-#[cfg(not(unix))]
-pub fn ai_restore_command(_id: u64) -> Option<String> { None }
-
 #[cfg(target_os = "macos")]
-fn process_argv(pid: u32) -> Option<Vec<String>> {
+pub fn process_argv(pid: u32) -> Option<Vec<String>> {
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
     let mut size: libc::size_t = 0;
     let null = std::ptr::null_mut();
@@ -279,7 +314,7 @@ fn process_argv(pid: u32) -> Option<Vec<String>> {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn process_argv(pid: u32) -> Option<Vec<String>> {
+pub fn process_argv(pid: u32) -> Option<Vec<String>> {
     let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
     let raw = raw.strip_suffix(&[0]).unwrap_or(&raw);
     Some(raw.split(|&b| b == 0).map(|a| String::from_utf8_lossy(a).into_owned()).collect())
@@ -393,39 +428,33 @@ pub unsafe fn cstr<'a>(p: *const c_char) -> Option<&'a str> {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tp_pty_spawn(
+pub unsafe extern "C" fn te_pty_spawn(
     cwd: *const c_char, cols: u16, rows: u16, on_data: DataCb, on_exit: ExitCb, user: *mut c_void,
 ) -> u64 {
     cstr(cwd).and_then(|c| spawn(c, cols, rows, on_data, on_exit, user)).unwrap_or(0)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tp_pty_write(id: u64, data: *const u8, len: usize) {
+pub unsafe extern "C" fn te_pty_write(id: u64, data: *const u8, len: usize) {
     if !data.is_null() {
         write(id, std::slice::from_raw_parts(data, len));
     }
 }
 
 #[no_mangle]
-pub extern "C" fn tp_pty_resize(id: u64, cols: u16, rows: u16) { resize(id, cols, rows) }
+pub extern "C" fn te_pty_resize(id: u64, cols: u16, rows: u16) { resize(id, cols, rows) }
 
-/// Shell's current directory (free with `tp_string_free`), or NULL.
+/// Shell's current directory (free with `te_string_free`), or NULL.
 #[no_mangle]
-pub extern "C" fn tp_pty_cwd(id: u64) -> *mut c_char {
-    match cwd(id) { Some(c) => crate::store::to_c(c), None => std::ptr::null_mut() }
-}
-
-/// Command restoring the foreground AI session (free with `tp_string_free`), or NULL.
-#[no_mangle]
-pub extern "C" fn tp_pty_ai_restore_command(id: u64) -> *mut c_char {
-    match ai_restore_command(id) { Some(c) => crate::store::to_c(c), None => std::ptr::null_mut() }
+pub extern "C" fn te_pty_cwd(id: u64) -> *mut c_char {
+    match cwd(id) { Some(c) => to_c(c), None => std::ptr::null_mut() }
 }
 
 #[no_mangle]
-pub extern "C" fn tp_pty_kill(id: u64) { kill(id) }
+pub extern "C" fn te_pty_kill(id: u64) { kill(id) }
 
 #[no_mangle]
-pub extern "C" fn tp_pty_has_foreground_process(id: u64) -> i32 {
+pub extern "C" fn te_pty_has_foreground_process(id: u64) -> i32 {
     if has_foreground_process(id) { 1 } else { 0 }
 }
 

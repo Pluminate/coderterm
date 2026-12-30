@@ -7,7 +7,8 @@ pub mod git;
 pub mod history;
 pub mod launch;
 pub mod proc;
-pub mod pty;
+// PTY sessions live in the engine; re-exporting keeps its C ABI in this static library.
+pub use term_pty as pty;
 pub mod safety;
 pub mod session;
 pub mod settings;

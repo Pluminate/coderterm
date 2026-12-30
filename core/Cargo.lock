@@ -96,9 +96,9 @@ name = "plumterm-core"
 version = "0.1.0"
 dependencies = [
  "libc",
- "portable-pty",
  "serde",
  "serde_json",
+ "term-pty",
 ]
 
 [[package]]
@@ -230,6 +230,14 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "term-pty"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "portable-pty",
 ]
 
 [[package]]

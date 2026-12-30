@@ -1,4 +1,5 @@
 #pragma once
+// Terminal engine, part of PlumTerm: change it only from the PlumTerm repository.
 
 #include <QColor>
 #include <QByteArray>
@@ -68,6 +69,8 @@ public:
     }
 
     void setReplyCallback(std::function<void(const QByteArray &)> cb) { m_reply = std::move(cb); }
+    // Theme reported to programs that ask for the default colours (OSC 10/11).
+    void setDark(bool dark) { m_dark = dark; }
     // OSC 0/2 window title, OSC 7 working directory (decoded local path), and BEL.
     void setTitleCallback(std::function<void(const QString &)> cb) { m_onTitle = std::move(cb); }
     void setCwdCallback(std::function<void(const QString &)> cb) { m_onCwd = std::move(cb); }
@@ -190,4 +193,5 @@ private:
     std::function<void()> m_onBell;
     std::function<void()> m_onNotify;
     void dispatchOsc();
+    bool m_dark = true;
 };

@@ -16,7 +16,8 @@ if(MSVC)
 else()
   set(TP_CORE_LIB ${CMAKE_CURRENT_BINARY_DIR}/cargo/release/libplumterm_core.a)
 endif()
-file(GLOB TP_CORE_RS ${TP_CORE_DIR}/src/*.rs)
+file(GLOB TP_CORE_RS ${TP_CORE_DIR}/src/*.rs
+  ${CMAKE_CURRENT_SOURCE_DIR}/engine/pty/src/*.rs ${CMAKE_CURRENT_SOURCE_DIR}/engine/pty/Cargo.toml)
 add_custom_command(
   OUTPUT ${TP_CORE_LIB}
   COMMAND cargo build --release --manifest-path ${TP_CORE_DIR}/Cargo.toml --target-dir ${CMAKE_CURRENT_BINARY_DIR}/cargo
@@ -25,19 +26,20 @@ add_custom_command(
 add_custom_target(plumterm_core_build DEPENDS ${TP_CORE_LIB})
 add_library(plumterm_core STATIC IMPORTED GLOBAL)
 set_target_properties(plumterm_core PROPERTIES IMPORTED_LOCATION ${TP_CORE_LIB}
-  INTERFACE_INCLUDE_DIRECTORIES ${TP_CORE_DIR})
+  INTERFACE_INCLUDE_DIRECTORIES "${TP_CORE_DIR};${CMAKE_CURRENT_SOURCE_DIR}/engine/pty")
 if(WIN32)
   target_link_libraries(plumterm_core INTERFACE ntdll)
 endif()
 add_dependencies(plumterm_core plumterm_core_build)
 
+add_subdirectory(engine)
+target_link_libraries(plumterm_engine PUBLIC plumterm_core)
+
 set(TP_SOURCES
   src/CoreBridge.h
   src/MenuStyle.cpp src/MenuStyle.h
-  src/TerminalScreen.cpp src/TerminalScreen.h
-  src/TerminalView.cpp src/TerminalView.h src/InputUndo.h
+  src/EngineHost.cpp
   src/PaneHeader.cpp src/PaneHeader.h
-  src/PaneSplitter.cpp src/PaneSplitter.h
   src/TerminalPane.cpp src/TerminalPane.h
   src/TabBar.cpp src/TabBar.h
   src/SearchBar.cpp src/SearchBar.h
@@ -75,7 +77,7 @@ endif()
 qt_add_executable(plumterm WIN32 src/main.cpp ${TP_SOURCES})
 qt_add_resources(plumterm "icons" PREFIX "/" FILES resources/pluminate.png)
 target_include_directories(plumterm PRIVATE src)
-target_link_libraries(plumterm PRIVATE plumterm_core Qt6::Widgets Qt6::Concurrent Qt6::Svg Qt6::Network ${TP_HOTKEY_LIBS})
+target_link_libraries(plumterm PRIVATE plumterm_engine plumterm_core Qt6::Widgets Qt6::Concurrent Qt6::Svg Qt6::Network ${TP_HOTKEY_LIBS})
 if(WIN32)
   target_link_libraries(plumterm PRIVATE dwmapi)
 endif()
@@ -94,9 +96,9 @@ target_include_directories(corebridge_test PRIVATE src)
 target_link_libraries(corebridge_test PRIVATE plumterm_core Qt6::Core Qt6::Test)
 add_test(NAME corebridge COMMAND corebridge_test)
 function(tp_qt_test name)
-  qt_add_executable(${name} tests/${name}.cpp src/TerminalScreen.cpp src/TerminalView.cpp src/MenuStyle.cpp src/TabBar.cpp)
+  qt_add_executable(${name} tests/${name}.cpp src/EngineHost.cpp src/MenuStyle.cpp src/TabBar.cpp)
   target_include_directories(${name} PRIVATE src)
-  target_link_libraries(${name} PRIVATE plumterm_core Qt6::Widgets Qt6::Test Qt6::Svg)
+  target_link_libraries(${name} PRIVATE plumterm_engine Qt6::Widgets Qt6::Test Qt6::Svg)
   if(APPLE)
     target_link_libraries(${name} PRIVATE "-framework CoreFoundation")
   endif()
@@ -110,13 +112,14 @@ target_include_directories(chatview_test PRIVATE src)
 target_link_libraries(chatview_test PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg Qt6::Test)
 add_test(NAME chatview_test COMMAND chatview_test)
 set_tests_properties(chatview_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-qt_add_executable(panesplitter_test tests/panesplitter_test.cpp src/PaneSplitter.cpp)
-target_include_directories(panesplitter_test PRIVATE src)
-target_link_libraries(panesplitter_test PRIVATE Qt6::Widgets Qt6::Test)
+qt_add_executable(panesplitter_test tests/panesplitter_test.cpp)
+target_link_libraries(panesplitter_test PRIVATE plumterm_engine Qt6::Widgets Qt6::Test)
 add_test(NAME panesplitter COMMAND panesplitter_test)
 set_tests_properties(panesplitter PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_test(NAME core_rust COMMAND cargo test --manifest-path ${TP_CORE_DIR}/Cargo.toml)
+add_test(NAME engine_rust COMMAND cargo test --manifest-path ${CMAKE_CURRENT_SOURCE_DIR}/engine/pty/Cargo.toml
+  --target-dir ${CMAKE_CURRENT_BINARY_DIR}/cargo-engine)
 add_test(NAME smoke COMMAND plumterm)
 set_tests_properties(smoke PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;TP_HEADLESS_EXIT=1")
 

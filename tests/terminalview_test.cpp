@@ -536,6 +536,46 @@ private slots:
         QVERIFY(v.lineText(1).trimmed().isEmpty());
     }
 
+    // The engine features the Pluminate IDE relies on.
+    void fileLinkClickOpensEvenWhenTheAppTracksTheMouse() {
+        QTemporaryDir tmp;
+        QFile f(QDir(tmp.path()).filePath(QStringLiteral("example.cpp")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.close();
+
+        TerminalView v;
+        v.resize(600, 200);
+        v.feedOutput("Edit example.cpp:15 now\r\n");
+        QSignalSpy opened(&v, &TerminalView::fileLinkActivated), sent(&v, &TerminalView::input);
+        const QPoint onPath(80, 12);
+        QTest::mouseClick(&v, Qt::LeftButton, Qt::NoModifier, onPath);
+        QCOMPARE(opened.count(), 0);  // off until the host asks for links
+
+        v.setFileLinkDirs({tmp.path()});
+        v.feedOutput("\x1b[?1000h\x1b[?1006h");
+        QTest::mouseClick(&v, Qt::LeftButton, Qt::NoModifier, onPath);
+        QCOMPARE(opened.count(), 1);
+        QCOMPARE(opened.at(0).at(1).toInt(), 15);
+        QCOMPARE(sent.count(), 0);
+    }
+
+    void answersColourQueriesForTheTheme() {
+        TerminalView v(false);
+        QSignalSpy sent(&v, &TerminalView::input);
+        v.feedOutput("\x1b]11;?\x07");
+        v.setDark(true);
+        v.feedOutput("\x1b]10;?\x1b\\");
+        QCOMPARE(sent.count(), 2);
+        QCOMPARE(sent.at(0).at(0).toByteArray(), QByteArray("\x1b]11;rgb:ffff/ffff/ffff\x1b\\"));
+        QCOMPARE(sent.at(1).at(0).toByteArray(), QByteArray("\x1b]10;rgb:dfdf/e1e1/e5e5\x1b\\"));
+    }
+
+    void lightThemeSoftensDarkNeutralBackgrounds() {
+        const TerminalScreen::ColorSpec dark{TerminalScreen::ColorKind::Rgb, 0, 55, 55, 55};
+        QVERIFY(TerminalScreen::resolveColor(dark, false, false).lightness() > 210);
+        QCOMPARE(TerminalScreen::resolveColor(dark, true, false), QColor(55, 55, 55));
+    }
+
     void pasteClipboardImageSavesTempPngPath() {
         QImage src(16, 12, QImage::Format_ARGB32);
         src.fill(QColor(0x33, 0x66, 0x99));

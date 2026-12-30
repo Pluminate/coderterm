@@ -584,28 +584,12 @@ void MainWindow::splitActivePane(bool right) {
     TerminalPane *targetPane = m_activePane;
     const QString originCwd = targetPane->currentDirectory();
 
-    auto *splitter = new PaneSplitter(right ? Qt::Horizontal : Qt::Vertical);
-    splitter->setChildrenCollapsible(false);
-
-    auto *newPane = createPane(originCwd, splitter);
-    t->panes.append(newPane);
-
-    QWidget *parentWidget = targetPane->parentWidget();
-    if (auto *parentSplit = qobject_cast<QSplitter *>(parentWidget)) {
-        const int idx = parentSplit->indexOf(targetPane);
-        const QList<int> oldSizes = parentSplit->sizes();
-        parentSplit->replaceWidget(idx, splitter);
-        splitter->addWidget(targetPane);
-        splitter->addWidget(newPane);
-        parentSplit->setSizes(oldSizes);
-    } else if (parentWidget && parentWidget->layout()) {
-        parentWidget->layout()->replaceWidget(targetPane, splitter);
-        splitter->addWidget(targetPane);
-        splitter->addWidget(newPane);
-    }
-
-    const int half = (right ? splitter->width() : splitter->height()) / 2;
-    splitter->setSizes({std::max(100, half), std::max(100, half)});
+    TerminalPane *newPane = nullptr;
+    PaneSplitter::split(targetPane, right ? Qt::Horizontal : Qt::Vertical, [&](QWidget *parent) {
+        newPane = createPane(originCwd, parent);
+        t->panes.append(newPane);
+        return newPane;
+    });
 
     setActivePane(newPane);
 }
@@ -629,10 +613,7 @@ void MainWindow::removePane(TerminalPane *pane) {
 
     if (m_dropGuide) m_dropGuide->hide();
 
-    auto *parentSplit = qobject_cast<QSplitter *>(pane->parentWidget());
-    pane->setParent(nullptr);
-    pane->deleteLater();
-    PaneSplitter::collapse(parentSplit);
+    PaneSplitter::remove(pane);
 
     // Set focus to another remaining pane
     TerminalPane *nextPane = nullptr;
@@ -670,14 +651,7 @@ TerminalPane *MainWindow::dropTargetAt(TerminalPane *source, const QPoint &globa
     if (!t || !t->panes.contains(source)) return nullptr;
     for (const auto &p : std::as_const(t->panes)) {
         if (!p || p == source) continue;
-        const QPoint local = p->mapFromGlobal(globalPos);
-        if (!p->rect().contains(local)) continue;
-        // Nearest edge, relative to the pane's size.
-        const double x = double(local.x()) / std::max(1, p->width());
-        const double y = double(local.y()) / std::max(1, p->height());
-        const double nearest = std::min({x, 1 - x, y, 1 - y});
-        *edge = nearest == x ? Qt::LeftEdge : nearest == 1 - x ? Qt::RightEdge
-              : nearest == y ? Qt::TopEdge : Qt::BottomEdge;
+        if (!PaneSplitter::edgeAt(p, globalPos, edge)) continue;
         return p;
     }
     return nullptr;

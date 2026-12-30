@@ -329,6 +329,9 @@ bool TerminalPane::openChat(QLocalSocket *socket) {
     m_view->hide();
     connect(m_chat, &ChatView::activated, this, [this] { emit activated(this); });
     connect(m_chat, &ChatView::attentionRequested, this, [this] { emit attentionRequested(this); });
+    // Queued: the dialog runs its own loop, and the chat may be gone before it returns.
+    connect(m_chat, &ChatView::commitRequested, this, [this](const QString &folder) { openCommitDialog(folder); },
+            Qt::QueuedConnection);
     connect(m_chat, &ChatView::closed, this, [this] {
         if (!m_chat) return;
         const bool focused = m_chat->isAncestorOf(QApplication::focusWidget());
@@ -462,8 +465,8 @@ void TerminalPane::stopBackgroundTask() {
     }
 }
 
-void TerminalPane::openCommitDialog() {
-    CommitDialog dlg(currentDirectory(), this);
+void TerminalPane::openCommitDialog(const QString &folder) {
+    CommitDialog dlg(folder.isEmpty() ? currentDirectory() : folder, this);
     dlg.exec();
     if (m_header) m_header->updateStatus();
 }

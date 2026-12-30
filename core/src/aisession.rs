@@ -131,6 +131,22 @@ pub fn claude_dir() -> PathBuf {
     }
 }
 
+/// Restore command for the AI CLI in the terminal session's foreground, if one is running there.
+#[cfg(unix)]
+pub fn restore_for_session(id: u64) -> Option<String> {
+    let pid = term_pty::foreground_pid(id)?;
+    restore_command(&term_pty::process_argv(pid)?, pid, &claude_dir())
+}
+
+#[cfg(not(unix))]
+pub fn restore_for_session(_id: u64) -> Option<String> { None }
+
+/// Command restoring the foreground AI session (free with `tp_string_free`), or NULL.
+#[no_mangle]
+pub extern "C" fn tp_pty_ai_restore_command(id: u64) -> *mut std::ffi::c_char {
+    match restore_for_session(id) { Some(c) => crate::store::to_c(c), None => std::ptr::null_mut() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
