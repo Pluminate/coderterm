@@ -37,6 +37,7 @@
 #include "MacWindow.h"
 #include "MenuStyle.h"
 #include "SettingsDialog.h"
+#include "TextFont.h"
 #include "TabBar.h"
 #include "ChatView.h"
 #include "TerminalPane.h"
@@ -300,6 +301,7 @@ void MainWindow::setupMenuBar() {
     auto *editMenu = bar->addMenu(tr("&Edit"));
 
     auto *copyAct = editMenu->addAction(MenuStyle::makeIcon(MenuIcons::kCopy, m_dark), tr("Copy\t⌘C"), this, [this] {
+        if (m_activePane && m_activePane->copyPreview()) return;
         if (m_activePane && m_activePane->chat()) m_activePane->chat()->copy();
         else if (m_activePane && m_activePane->view()) m_activePane->view()->copySelection();
     });
@@ -999,6 +1001,8 @@ void MainWindow::keyPressEvent(QKeyEvent *e) {
 
 void MainWindow::applyTheme(bool dark) {
     m_dark = dark;
+    const QJsonObject look = CoreBridge::settings().toObject();
+    TextFont::set(look.value(QStringLiteral("fontFamily")).toString(), look.value(QStringLiteral("fontSize")).toInt());
     MenuStyle::instance()->setProperty("dark", dark);
     if (m_chevronMenu) {
         MenuStyle::apply(m_chevronMenu, dark);
@@ -1044,7 +1048,10 @@ void MainWindow::applyTheme(bool dark) {
     }
     for (const auto &t : m_tabs) {
         for (const auto &pane : t.panes) {
-            if (pane) pane->setDark(dark);
+            if (pane) {
+                pane->setDark(dark);
+                pane->applyFont();
+            }
         }
     }
 }

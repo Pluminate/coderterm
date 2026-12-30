@@ -57,6 +57,26 @@ fn pluminate(path: &str) -> serde_json::Value {
     json!({"installed": true, "opened": opened})
 }
 
+/// The IDE that listens for "show me this line" requests (Lite doesn't). "start" brings it forward, or starts
+/// it with no argument, so that it restores its own projects; anything else only asks whether it is installed.
+fn pluminate_ide(action: &str) -> serde_json::Value {
+    let Some(app) = find_pluminate().filter(|a| !a.to_string_lossy().contains("(Lite)")) else {
+        return json!({"installed": false, "opened": false});
+    };
+    let opened = action == "start" && start(&app);
+    json!({"installed": true, "opened": opened})
+}
+
+fn start(app: &Path) -> bool {
+    if cfg!(target_os = "macos") {
+        return run("open", &["-a", &app.to_string_lossy()], None, T).map(|o| o.ok).unwrap_or(false);
+    }
+    Command::new(app).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .spawn()
+        .map(|mut child| { std::thread::spawn(move || { let _ = child.wait(); }); })
+        .is_ok()
+}
+
 /// Opens the repo containing `path` in Pluminate with its changes diff shown. Pluminate reads
 /// `<repo>/.git` as that request (see its MainWindow::openExternal).
 fn pluminate_changes(path: &str) -> serde_json::Value {
@@ -80,6 +100,7 @@ pub fn open_in(kind: &str, path: &str) -> serde_json::Value {
     match kind {
         "pluminate" => pluminate(path),
         "pluminate-changes" => pluminate_changes(path),
+        "pluminate-ide" => pluminate_ide(path),
         "finder" => finder(path),
         _ => json!({"installed": false, "opened": false, "error": "unknown kind"}),
     }

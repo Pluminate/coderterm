@@ -1,6 +1,7 @@
 #include <QApplication>
 #include <QBuffer>
 #include <QClipboard>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QImage>
@@ -16,6 +17,7 @@
 
 class TerminalViewTest : public QObject {
     Q_OBJECT
+    QStringList m_urls;
 
     static QString screenText(const TerminalView &v) {
         return v.screen().extractText(QPoint(0, 0), QPoint(v.cols(), v.screen().totalLines() - 1));
@@ -29,6 +31,9 @@ class TerminalViewTest : public QObject {
         QKeyEvent e(QEvent::KeyPress, key, m, text);
         return v.encodeKey(&e);
     }
+
+public slots:
+    void openedUrl(const QUrl &url) { m_urls << url.toString(); }
 
 private slots:
     void keyEncoding() {
@@ -557,6 +562,64 @@ private slots:
         QCOMPARE(opened.count(), 1);
         QCOMPARE(opened.at(0).at(1).toInt(), 15);
         QCOMPARE(sent.count(), 0);
+    }
+
+    // What a host with its own file preview turns on.
+    void codeNavigationFollowsWrappedPathsAndNames() {
+        QTemporaryDir tmp;
+        QDir(tmp.path()).mkpath(QStringLiteral("src/widgets"));
+        QDir(tmp.path()).mkpath(QStringLiteral(".git"));
+        QFile f(QDir(tmp.path()).filePath(QStringLiteral("src/widgets/Input.kt")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.close();
+
+        TerminalView v;
+        v.resize(600, 200);
+        v.setFileLinkDirs({tmp.path()});
+        v.enableCodeNavigation();
+        // Wrapped by the program itself, the rest indented, in an app that tracks the mouse.
+        v.feedOutput("- In: src/wid\r\n     gets/Input.kt:76\r\n\r\nclass InputConfig here\r\n\x1b[?1000h\x1b[?1006h");
+        QSignalSpy opened(&v, &TerminalView::fileLinkActivated), named(&v, &TerminalView::nameActivated), sent(&v, &TerminalView::input);
+        const auto firstHit = [&](int y, Qt::KeyboardModifiers m, QSignalSpy &spy) {
+            const int before = spy.count();
+            for (int x = 6; x < 300 && spy.count() == before; x += 4) QTest::mouseClick(&v, Qt::LeftButton, m, QPoint(x, y));
+            return spy.count() > before;
+        };
+        QFontMetrics metrics(v.font());
+        int rows[2] = {-1, -1}; // where on the screen the two rows of the path answer
+        for (int y = 4; y < 60; y += 4) {
+            const int before = opened.count();
+            firstHit(y, Qt::NoModifier, opened);
+            if (opened.count() == before) continue;
+            if (rows[0] < 0) rows[0] = y;
+            rows[1] = y;
+        }
+        QVERIFY(rows[0] >= 0 && rows[1] - rows[0] >= 8); // both halves open it
+        QCOMPARE(opened.last().at(1).toInt(), 76);
+        QVERIFY(opened.first().at(0).toString().endsWith(QStringLiteral("src/widgets/Input.kt")));
+        sent.clear();
+        bool found = false;
+        for (int y = rows[1] + 8; y < 120 && !found; y += 4) found = firstHit(y, Qt::ControlModifier, named);
+        QVERIFY(found);
+        QVERIFY(named.first().at(0).toString() == QStringLiteral("class") || named.first().at(0).toString() == QStringLiteral("InputConfig"));
+    }
+
+    void withCodeNavigationAWebAddressOpensWithAPlainClick() {
+        TerminalView v;
+        v.resize(600, 200);
+        v.feedOutput("https://example.com/pull/2879\r\n\x1b[?1000h\x1b[?1006h");
+        QSignalSpy sent(&v, &TerminalView::input), opened(&v, &TerminalView::fileLinkActivated);
+        m_urls.clear();
+        QDesktopServices::setUrlHandler("https", this, "openedUrl");
+        QTest::mouseClick(&v, Qt::LeftButton, Qt::NoModifier, QPoint(60, 12));
+        QVERIFY(m_urls.isEmpty()); // the app's, until the host asks
+        v.enableCodeNavigation();
+        sent.clear();
+        QTest::mouseClick(&v, Qt::LeftButton, Qt::NoModifier, QPoint(60, 12));
+        QDesktopServices::unsetUrlHandler("https");
+        QCOMPARE(m_urls, QStringList{"https://example.com/pull/2879"});
+        QCOMPARE(sent.count(), 0);
+        QCOMPARE(opened.count(), 0);
     }
 
     void answersColourQueriesForTheTheme() {

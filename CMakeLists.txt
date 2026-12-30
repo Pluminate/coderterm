@@ -39,6 +39,9 @@ set(TP_SOURCES
   src/CoreBridge.h
   src/MenuStyle.cpp src/MenuStyle.h
   src/EngineHost.cpp
+  src/CodeSearch.cpp src/CodeSearch.h
+  src/FilePreview.cpp src/FilePreview.h
+  src/PluminateLink.cpp src/PluminateLink.h
   src/PaneHeader.cpp src/PaneHeader.h
   src/TerminalPane.cpp src/TerminalPane.h
   src/TabBar.cpp src/TabBar.h
@@ -107,11 +110,18 @@ function(tp_qt_test name)
 endfunction()
 tp_qt_test(terminal_screen_test)
 tp_qt_test(terminalview_test)
-qt_add_executable(chatview_test tests/chatview_test.cpp src/ChatView.cpp src/ChatView.h src/ComboBox.h src/MenuStyle.cpp)
-target_include_directories(chatview_test PRIVATE src)
+qt_add_executable(chatview_test tests/chatview_test.cpp src/ChatView.cpp src/ChatView.h src/ComboBox.h src/MenuStyle.cpp
+  src/CodeSearch.cpp src/FilePreview.cpp src/FilePreview.h src/PluminateLink.cpp engine/qt/FileLinks.cpp)
+target_include_directories(chatview_test PRIVATE src engine/qt)
 target_link_libraries(chatview_test PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg Qt6::Test)
 add_test(NAME chatview_test COMMAND chatview_test)
 set_tests_properties(chatview_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+qt_add_executable(preview_test tests/preview_test.cpp src/CodeSearch.cpp src/FilePreview.cpp src/FilePreview.h
+  src/PluminateLink.cpp engine/qt/FileLinks.cpp)
+target_include_directories(preview_test PRIVATE src engine/qt)
+target_link_libraries(preview_test PRIVATE Qt6::Widgets Qt6::Network Qt6::Test)
+add_test(NAME preview COMMAND preview_test)
+set_tests_properties(preview PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 qt_add_executable(panesplitter_test tests/panesplitter_test.cpp)
 target_link_libraries(panesplitter_test PRIVATE plumterm_engine Qt6::Widgets Qt6::Test)
 add_test(NAME panesplitter COMMAND panesplitter_test)

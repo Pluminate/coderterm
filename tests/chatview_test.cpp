@@ -2,6 +2,13 @@
 #include <QToolButton>
 #include <QMessageBox>
 #include "ChatView.h"
+#include "FilePreview.h"
+#include "TextFont.h"
+#include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
+#include <QTextCursor>
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -18,6 +25,12 @@
 
 class ChatViewTest : public QObject {
     Q_OBJECT
+    QStringList m_urls;
+
+public slots:
+    void openedUrl(const QUrl &url) { m_urls << url.toString(); }
+
+private:
 
     static QString transcript(const ChatView &chat) {
         QString all;
@@ -130,12 +143,13 @@ private slots:
         chat.receive(state(true));
         auto *sessions = chat.findChild<QListWidget *>(QStringLiteral("sessions"));
         QCOMPARE(sessions->item(0)->text(), QStringLiteral("busy"));
-        QVERIFY(sessions->item(1)->icon().isNull());
-        const QImage first = sessions->item(0)->icon().pixmap(14, 14).toImage();
+        constexpr int frame = Qt::UserRole + 7; // drawn at the end of the row, where the × goes
+        QVERIFY(!sessions->item(1)->data(frame).isValid());
+        const QImage first = sessions->item(0)->data(frame).value<QPixmap>().toImage();
         QVERIFY(!first.isNull());
-        QTRY_VERIFY(sessions->item(0)->icon().pixmap(14, 14).toImage() != first);
+        QTRY_VERIFY(sessions->item(0)->data(frame).value<QPixmap>().toImage() != first);
         chat.receive(state(false));
-        QVERIFY(sessions->item(0)->icon().isNull());
+        QVERIFY(!sessions->item(0)->data(frame).isValid());
     }
 
     void queuedPromptsCanBeEditedAndDropped() {
@@ -286,6 +300,108 @@ private slots:
         chat.resize(360, 600);
         QCOMPARE(chat.width(), 360);
         QVERIFY(pane->isHidden());
+    }
+
+    void webAddressesOpenInTheBrowser() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        chat.receive(item("user", "see https://example.com/pull/28."));
+        chat.receive(delta("Or `https://example.com/a.md` and [PR #7](https://example.com/pull/7)."));
+        QTRY_VERIFY(transcript(chat).contains("PR #7"));
+        m_urls.clear();
+        QDesktopServices::setUrlHandler("https", this, "openedUrl");
+        for (const char *word : {"pull/28", "a.md", "PR #7"}) {
+            for (QTextBrowser *text : chat.findChildren<QTextBrowser *>()) {
+                QTextCursor cursor = text->document()->find(QLatin1String(word));
+                if (cursor.isNull()) continue;
+                cursor.setPosition(cursor.selectionStart());
+                QTest::mouseClick(text->viewport(), Qt::LeftButton, Qt::NoModifier, text->cursorRect(cursor).center() + QPoint(3, 0));
+                break;
+            }
+        }
+        QDesktopServices::unsetUrlHandler("https");
+        QCOMPARE(m_urls, (QStringList{"https://example.com/pull/28", "https://example.com/a.md", "https://example.com/pull/7"}));
+        QVERIFY(!chat.findChild<FilePreview *>());
+    }
+
+    void activityListsWhatWasAskedAndAnswered() {
+        ChatView chat(nullptr, true);
+        chat.resize(1100, 700);
+        chat.show();
+        const QString question = QStringLiteral("Please explain ") + QString("why ").repeated(40);
+        chat.receive(item("user", question));
+        chat.receive(delta("Let me look."));
+        chat.receive(item("tool", "Read a.txt"));
+        chat.receive(delta("It is the **cache**."));
+        auto *activity = chat.findChild<QWidget *>(QStringLiteral("paneActivity"));
+        QVERIFY(activity);
+        QTRY_VERIFY(activity->findChild<QLabel *>("turnReply"));
+        auto *reply = activity->findChild<QLabel *>("turnReply");
+        QTRY_COMPARE(reply->text(), QStringLiteral("It is the cache.")); // what followed the work
+        auto *message = activity->findChild<QLabel *>("turnMessage");
+        QVERIFY(message->text().size() < 100);
+        auto *more = activity->findChild<QPushButton *>("turnMore");
+        more->click();
+        QCOMPARE(message->text(), question.trimmed());
+        QVERIFY(reply->text().contains("Let me look."));
+        QCOMPARE(more->text(), QStringLiteral("Less"));
+        chat.receive({{"type", "reset"}, {"items", QJsonArray{}}});
+        QTRY_VERIFY(!activity->findChild<QLabel *>("turnReply"));
+    }
+
+    void theChosenFontSizeReachesTheChat() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        chat.receive(delta("Some words."));
+        QTRY_VERIFY(transcript(chat).contains("Some words."));
+        auto *reply = chat.findChild<QTextBrowser *>(QStringLiteral("assistant"));
+        const int before = reply->height();
+        TextFont::set({}, 20);
+        chat.applyFont();
+        QTRY_COMPARE(reply->fontInfo().pixelSize(), 20);
+        QTRY_VERIFY(reply->height() > before);
+        TextFont::set({}, TextFont::kDefaultSize);
+    }
+
+    void aFileInAReplyOpensBesideIt() {
+        QTemporaryDir tmp;
+        QDir(tmp.path()).mkpath(QStringLiteral("src"));
+        QFile file(tmp.filePath(QStringLiteral("src/Input.kt")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        for (int i = 1; i <= 100; ++i) file.write("val line = 1\n");
+        file.close();
+
+        ChatView chat(nullptr, true);
+        chat.setDirectory(tmp.path());
+        chat.resize(1100, 700);
+        chat.show();
+        chat.receive(delta("It is defined in `src/Input.kt:76` here."));
+        QTRY_VERIFY(transcript(chat).contains("defined"));
+        QTextBrowser *reply = nullptr;
+        for (QTextBrowser *text : chat.findChildren<QTextBrowser *>())
+            if (text->toPlainText().contains("defined")) reply = text;
+        QVERIFY(reply);
+        QTextCursor cursor = reply->document()->find(QStringLiteral("Input"));
+        cursor.setPosition(cursor.selectionStart());
+        const QPoint at = reply->cursorRect(cursor).center() + QPoint(3, 0);
+        QTest::mouseClick(reply->viewport(), Qt::LeftButton, Qt::NoModifier, at);
+        auto *preview = chat.findChild<FilePreview *>();
+        QVERIFY(preview);
+        QCOMPARE(preview->line(), 76);
+        QVERIFY(preview->isVisible());
+
+        // What the session sends afterwards leaves it where it is.
+        chat.receive({{"type", "side"}, {"changes", QJsonArray{QJsonObject{{"path", "a.txt"}, {"diff", "@@\n+hi"}}}}});
+        QVERIFY(preview->isVisible());
+        // Too narrow to sit beside the conversation, it covers it rather than vanishing.
+        chat.resize(420, 600);
+        QVERIFY(preview->isVisible());
+        QVERIFY(!reply->isVisible());
+        QTest::mouseClick(preview->findChild<QToolButton *>(QStringLiteral("previewClose")), Qt::LeftButton);
+        QVERIFY(!preview->isVisible());
+        QVERIFY(reply->isVisible());
     }
 };
 

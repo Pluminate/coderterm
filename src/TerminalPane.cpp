@@ -12,6 +12,10 @@
 #include "AskAiBar.h"
 #include "ChatHost.h"
 #include "ChatView.h"
+#include "FilePreview.h"
+#include "TextFont.h"
+#include <QPlainTextEdit>
+#include <QSplitter>
 #include <QLocalSocket>
 #include "CommitDialog.h"
 #include "CoreBridge.h"
@@ -46,7 +50,23 @@ TerminalPane::TerminalPane(const QString &cwd, QWidget *parent)
     m_taskBar = new TaskBar(m_view, this);
     layout->addWidget(m_taskBar);
 
-    layout->addWidget(m_view, 1);
+    // Inside the pane: the splits between panes are other splitters, around it.
+    m_split = new QSplitter(Qt::Horizontal, this);
+    m_split->setChildrenCollapsible(false);
+    m_split->setHandleWidth(1);
+    m_split->setStyleSheet(QStringLiteral("QSplitter::handle { background: rgba(128, 128, 128, 60); }"));
+    m_split->addWidget(m_view);
+    layout->addWidget(m_split, 1);
+
+    m_view->enableCodeNavigation();
+    m_platformFont = m_view->termFont();
+    applyFont();
+    connect(m_view, &TerminalView::fileLinkActivated, this, [this](const QString &path, int line, int column) {
+        preview()->openFile(path, line, column);
+    });
+    connect(m_view, &TerminalView::nameActivated, this, [this](const QString &name) {
+        preview()->lookUp(name, {currentDirectory()});
+    });
 
     connect(m_view, &TerminalView::activated, this, [this] {
         emit activated(this);
@@ -91,6 +111,65 @@ QString TerminalPane::currentDirectory() const {
     return m_view ? m_view->currentDirectory() : QString();
 }
 
+void TerminalPane::applyFont() {
+    QFont font = m_platformFont;
+    if (!TextFont::chosenFamily.isEmpty()) font.setFamilies(QStringList{TextFont::chosenFamily} + font.families());
+    font.setPixelSize(TextFont::chosenSize);
+    if (font != m_view->termFont()) m_view->setTermFont(font);
+    if (m_preview) m_preview->applyFont();
+    if (m_chat) m_chat->applyFont();
+}
+
+FilePreview *TerminalPane::preview() {
+    if (m_preview) return m_preview;
+    m_preview = new FilePreview(m_dark, m_split);
+    m_preview->hide();
+    m_split->addWidget(m_preview);
+    connect(m_preview, &FilePreview::opened, this, [this] {
+        if (!m_preview->isHidden() || m_chat) return;
+        m_preview->show();
+        layoutPreview();
+    });
+    // The name of a file that isn't there still says so.
+    connect(m_preview, &FilePreview::closeRequested, this, &TerminalPane::closePreview);
+    return m_preview;
+}
+
+void TerminalPane::closePreview() {
+    if (!m_preview) return;
+    m_preview->hide();
+    m_preview->deleteLater();
+    m_preview = nullptr;
+    if (!m_chat) {
+        m_view->show();
+        m_view->setFocus();
+    }
+}
+
+// Side by side when there is room; a narrow pane shows the file in place of the terminal.
+void TerminalPane::layoutPreview() {
+    if (m_chat || !m_preview || m_preview->isHidden()) return;
+    const bool cover = width() < 640;
+    if (m_view->isHidden() != cover) {
+        m_view->setVisible(!cover);
+        if (!cover) m_split->setSizes({width() * 54 / 100, width() * 46 / 100});
+    } else if (!cover && m_split->sizes().value(1) == 0) {
+        m_split->setSizes({width() * 54 / 100, width() * 46 / 100});
+    }
+}
+
+void TerminalPane::resizeEvent(QResizeEvent *e) {
+    QWidget::resizeEvent(e);
+    layoutPreview();
+}
+
+bool TerminalPane::copyPreview() {
+    auto *text = qobject_cast<QPlainTextEdit *>(QApplication::focusWidget());
+    if (!text || !m_preview || !m_preview->isAncestorOf(text)) return false;
+    text->copy();
+    return true;
+}
+
 void TerminalPane::changeEvent(QEvent *e) {
     if (e->type() == QEvent::ParentChange && m_header) {
         m_header->setMovable(qobject_cast<QSplitter *>(parentWidget()));
@@ -119,6 +198,7 @@ void TerminalPane::setAttention(bool on) {
 void TerminalPane::setDark(bool dark) {
     m_dark = dark;
     if (m_chat) m_chat->setDark(dark);
+    if (m_preview) m_preview->setDark(dark);
     if (m_header) m_header->setDark(dark);
     if (m_searchBar) m_searchBar->setDark(dark);
     if (m_aiBar) m_aiBar->setDark(dark);
@@ -325,8 +405,10 @@ bool TerminalPane::openChat(QLocalSocket *socket) {
     m_aiBar->closeBar();
     m_taskBar->closeBar();
     m_chat = new ChatView(socket, m_dark, this);
+    closePreview(); // the chat has its own
+    m_chat->setDirectory(currentDirectory());
     static_cast<QVBoxLayout *>(layout())->addWidget(m_chat, 1);
-    m_view->hide();
+    m_split->hide();
     connect(m_chat, &ChatView::activated, this, [this] { emit activated(this); });
     connect(m_chat, &ChatView::attentionRequested, this, [this] { emit attentionRequested(this); });
     // Queued: the dialog runs its own loop, and the chat may be gone before it returns.
@@ -338,6 +420,7 @@ bool TerminalPane::openChat(QLocalSocket *socket) {
         m_chat->hide();
         m_chat->deleteLater();
         m_chat = nullptr;
+        m_split->show();
         m_view->show();
         if (focused || m_isActive) m_view->setFocus();
     });

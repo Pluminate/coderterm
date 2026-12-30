@@ -1,5 +1,6 @@
 #include "TerminalView.h"
 
+#include <QFileInfo>
 #include <QApplication>
 #include <QClipboard>
 #include <QMimeData>
@@ -1030,38 +1031,121 @@ void TerminalView::reportMouse(int button, const QPointF &pos, Qt::KeyboardModif
     sendInput(seq);
 }
 
-FileLink TerminalView::fileLinkAt(const QPointF &pos) const {
-    if (!m_fileLinks) return {};
-    const QPoint cell = pixelToCell(pos);
-    const int historyAndGridRow = cell.y(), col = cell.x();
-    if (historyAndGridRow < 0 || historyAndGridRow >= m_screen.totalLines()) return {};
-    const TerminalScreen::Line &ln = m_screen.lineAt(historyAndGridRow);
-    if (ln.cells.isEmpty() || col < 0 || col >= ln.cells.size()) return {};
-
+namespace {
+// A row as text, with the column each of its characters starts in.
+struct RowText {
     QString text;
-    text.reserve(ln.cells.size());
-    QVector<int> charToCol;
-    charToCol.reserve(ln.cells.size());
-    int targetCharIdx = -1;
+    QVector<int> cols;
+};
+
+RowText rowText(const TerminalScreen::Line &ln) {
+    RowText row;
+    row.text.reserve(ln.cells.size());
+    row.cols.reserve(ln.cells.size());
     for (int c = 0; c < ln.cells.size(); ++c) {
         const char32_t ch = ln.cells[c].ch;
         if (ch == 0) continue;   // trailing cell of a wide character
-        if (c == col || (c + 1 == col && (ln.cells[c].flags & TerminalScreen::Wide))) {
-            targetCharIdx = text.size();
-        }
         const QString s = QString::fromUcs4(&ch, 1);
-        text.append(s);
-        for (int k = 0; k < s.size(); ++k) charToCol.append(c);
+        row.text.append(s);
+        for (int k = 0; k < s.size(); ++k) row.cols.append(c);
     }
-    if (targetCharIdx < 0) return {};
+    return row;
+}
 
-    FileLink m = findFileLink(text, targetCharIdx, m_linkDirs);
-    if (!m.isValid()) return {};
-    m.lineIdx = historyAndGridRow;
-    m.startCol = charToCol[m.startCol];
-    const int lastCol = charToCol[m.endCol - 1];
+// The character drawn at column `col`, or -1.
+int charAt(const RowText &row, const TerminalScreen::Line &ln, int col) {
+    for (int i = 0; i < row.cols.size(); ++i) {
+        const int c = row.cols[i];
+        if (c == col || (c + 1 == col && (ln.cells[c].flags & TerminalScreen::Wide))) return i;
+    }
+    return -1;
+}
+}
+
+QStringList TerminalView::linkDirs() const {
+    if (!m_codeNavigation) return m_linkDirs;
+    QStringList dirs = m_linkDirs;
+    const QString cwd = currentDirectory();
+    dirs << cwd;
+    // Tools name files from the top of the repository, wherever they were started in it.
+    for (QDir dir(cwd); !cwd.isEmpty();) {
+        if (QFileInfo::exists(dir.filePath(QStringLiteral(".git")))) { dirs << dir.absolutePath(); break; }
+        if (!dir.cdUp()) break;
+    }
+    return dirs;
+}
+
+FileLink TerminalView::fileLinkAt(const QPointF &pos) const {
+    if (!m_fileLinks) return {};
+    const QPoint cell = pixelToCell(pos);
+    const int y = cell.y(), col = cell.x();
+    if (y < 0 || y >= m_screen.totalLines()) return {};
+    const TerminalScreen::Line &ln = m_screen.lineAt(y);
+    if (ln.cells.isEmpty() || col < 0 || col >= ln.cells.size()) return {};
+    const RowText row = rowText(ln);
+    const int target = charAt(row, ln, col);
+    if (target < 0) return {};
+
+    const QStringList dirs = linkDirs();
+    FileLink m;
+    int from = 0, to = 0; // the link's characters within this row
+    // A web address is a link too, marked by line -1.
+    if (m_codeNavigation) {
+        if (const QString url = urlAt(row.text, target, &from, &to); url.startsWith(QLatin1String("http"))) {
+            m.filePath = url;
+            m.line = -1;
+        }
+    }
+    const bool web = m.line < 0;
+    if (!web) m = findFileLink(row.text, target, dirs);
+    if (web) {
+        // found above
+    } else if (m.isValid()) {
+        from = m.startCol;
+        to = m.endCol;
+    } else if (m_codeNavigation) {
+        // A long path that a program wrapped itself, with the rest indented on the next row.
+        const auto lead = [](const QString &t) { int n = 0; while (n < t.size() && t[n].isSpace()) ++n; return n; };
+        const auto rstrip = [](QString t) { while (!t.isEmpty() && t.back().isSpace()) t.chop(1); return t; };
+        for (const int other : {y + 1, y - 1}) {
+            if (m.isValid() || other < 0 || other >= m_screen.totalLines()) continue;
+            const QString here = rstrip(row.text), there = rstrip(rowText(m_screen.lineAt(other)).text);
+            if (there.isEmpty() || target >= here.size()) continue;
+            const bool below = other > y;
+            const QString head = below ? here : there, tail = below ? there : here;
+            const int skipped = lead(tail), split = int(head.size());
+            const QString joined = head + tail.mid(skipped);
+            const int at = below ? target : split + target - skipped;
+            if (!below && target < skipped) continue;
+            const FileLink wrapped = findFileLink(joined, at, dirs);
+            // Only one that really does cross the break.
+            if (!wrapped.isValid() || wrapped.startCol >= split || wrapped.endCol <= split) continue;
+            m = wrapped;
+            from = below ? wrapped.startCol : skipped;
+            to = below ? split : wrapped.endCol - split + skipped;
+        }
+    }
+    if (m.filePath.isEmpty() || to <= from || from >= row.cols.size()) return {};
+    m.lineIdx = y;
+    m.startCol = row.cols[from];
+    const int lastCol = row.cols[std::min<int>(to, row.cols.size()) - 1];
     m.endCol = lastCol + ((ln.cells[lastCol].flags & TerminalScreen::Wide) ? 2 : 1);
     return m;
+}
+
+QString TerminalView::nameAt(const QPointF &pos) const {
+    const QPoint cell = pixelToCell(pos);
+    if (cell.y() < 0 || cell.y() >= m_screen.totalLines()) return {};
+    const TerminalScreen::Line &ln = m_screen.lineAt(cell.y());
+    const RowText row = rowText(ln);
+    const int at = charAt(row, ln, cell.x());
+    const auto isWord = [&row](int i) { return row.text[i].isLetterOrNumber() || row.text[i] == QLatin1Char('_'); };
+    if (at < 0 || !isWord(at)) return {};
+    int from = at, to = at;
+    while (from > 0 && isWord(from - 1)) --from;
+    while (to < row.text.size() && isWord(to)) ++to;
+    const QString name = row.text.mid(from, to - from);
+    return name.size() < 2 || name[0].isDigit() ? QString() : name;
 }
 
 void TerminalView::mousePressEvent(QMouseEvent *e) {
@@ -1070,6 +1154,17 @@ void TerminalView::mousePressEvent(QMouseEvent *e) {
     if (e->button() == Qt::LeftButton) {
         if (e->modifiers() & kLinkModifier) {
             const QString url = urlUnder(e->position());
+            // A file: hyperlink (some programs print file names as these) is the host's to show.
+            const QUrl parsed(url);
+            if (m_codeNavigation && parsed.isLocalFile() && QFileInfo(parsed.toLocalFile()).isFile()) {
+                static const QRegularExpression fragment(QStringLiteral("^L?(\\d+)"));
+                int line = fragment.match(parsed.fragment()).captured(1).toInt();
+                // "file:///a.cpp:12" carries the line in the text rather than a fragment.
+                if (!line) line = std::max(0, fileLinkAt(e->position()).line);
+                emit fileLinkActivated(parsed.toLocalFile(), line, 1);
+                e->accept();
+                return;
+            }
             if (!url.isEmpty()) {
                 QDesktopServices::openUrl(QUrl(url));
                 e->accept();
@@ -1079,6 +1174,13 @@ void TerminalView::mousePressEvent(QMouseEvent *e) {
     }
     // A click on a file link is for us, even in an app that tracks the mouse.
     const bool onFileLink = e->button() == Qt::LeftButton && fileLinkAt(e->position()).isValid();
+    if (m_codeNavigation && !onFileLink && e->button() == Qt::LeftButton && (e->modifiers() & kLinkModifier)) {
+        if (const QString name = nameAt(e->position()); !name.isEmpty()) {
+            emit nameActivated(name);
+            e->accept();
+            return;
+        }
+    }
     // The right button keeps its menu.
     if (!onFileLink && (e->button() == Qt::LeftButton || e->button() == Qt::MiddleButton) && appWantsMouse(e->modifiers())) {
         m_selecting = false;
@@ -1168,7 +1270,10 @@ void TerminalView::mouseReleaseEvent(QMouseEvent *e) {
         return;
     }
     if (e->button() == Qt::LeftButton && std::exchange(m_selecting, false) && !m_hasSelection) {
-        if (const FileLink link = fileLinkAt(e->position()); link.isValid()) emit fileLinkActivated(link.filePath, link.line, link.column);
+        if (const FileLink link = fileLinkAt(e->position()); link.isValid()) {
+            if (link.line < 0) QDesktopServices::openUrl(QUrl(link.filePath));
+            else emit fileLinkActivated(link.filePath, link.line, link.column);
+        }
     }
 }
 

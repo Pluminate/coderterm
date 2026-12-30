@@ -18,6 +18,8 @@ pub fn defaults() -> Map<String, Value> {
         "geminiToken": "",
         "restoreSession": true,
         "theme": "system",
+        "fontFamily": "",
+        "fontSize": 13,
         "suggestDefaultTerminal": true,
         "ghDesktopShortcut": "",
         "vscodeShortcut": "",

@@ -61,6 +61,10 @@ public:
     bool isDark() const { return m_dark; }
     // Make file references clickable (fileLinkActivated). Off until called.
     void setFileLinkDirs(const QStringList &dirs) { m_fileLinks = true; m_linkDirs = dirs; }
+    // For a host with its own file preview. Web addresses open with a plain click, file references are found relative to the shell's folder and its
+    // repository, also across a wrapped row and in file: hyperlinks; Ctrl (Cmd) + click on a name emits
+    // nameActivated, even in an app that tracks the mouse. Off until called.
+    void enableCodeNavigation() { m_fileLinks = m_codeNavigation = true; }
     // Names the temporary files that pasted or dropped images are saved to: <tag>-paste-*.png.
     void setTempFileTag(const QString &tag) { m_tempTag = tag; }
     // Send arrow keys for the wheel in full-screen apps that did not ask for it (DECSET 1007).
@@ -70,6 +74,7 @@ public:
     // The right-click menu; the caller owns it.
     virtual QMenu *buildContextMenu();
     void setTermFont(const QFont &font);
+    QFont termFont() const { return m_font; }
     void setBeepOnBell(bool on) { m_beepOnBell = on; }
     void setBackground(const QColor &bg) { m_bgOverride = bg; update(); }  // invalid = theme default
     QString currentDirectory() const;  // shell's cwd from the OS process, empty if unknown
@@ -107,6 +112,7 @@ signals:
     void finished();                      // the shell process ended
     void spawnFailed();                   // the shell never started
     void fileLinkActivated(const QString &filePath, int line, int column);
+    void nameActivated(const QString &name); // see enableCodeNavigation
 
 protected:
     void paintEvent(QPaintEvent *e) override;
@@ -132,6 +138,8 @@ private:
     static Host &host();
 
     FileLink fileLinkAt(const QPointF &pos) const;
+    QStringList linkDirs() const;
+    QString nameAt(const QPointF &pos) const;
     void updateLinkCursor(const QPointF &pos, bool linkModifier);
     void refreshLinkCursor(bool linkModifier);
 
@@ -172,6 +180,7 @@ private:
     uintptr_t m_token = 0;      // identifies this view to the PTY reader thread
     bool m_exited = false;      // the shell ended or never started: Enter restarts it
     bool m_fileLinks = false;
+    bool m_codeNavigation = false;
     bool m_alwaysAlternateScroll = false;
     QStringList m_linkDirs;
     FileLink m_hoveredLink;

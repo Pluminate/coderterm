@@ -1,3 +1,5 @@
+#include "PluminateLink.h"
+#include <QFont>
 #include <QApplication>
 #include <QDir>
 #include <QFile>
@@ -50,7 +52,22 @@ int main(int argc, char **argv) {
         qputenv("QT_STYLE_OVERRIDE", "Fusion");
     }
 #endif
+#ifdef Q_OS_WIN
+    // The sizes here were chosen on a Mac, and read small on a Windows screen beside its own programs.
+    const bool scaled = !qEnvironmentVariableIsSet("QT_SCALE_FACTOR");
+    if (scaled) qputenv("QT_SCALE_FACTOR", "1.15");
+#endif
     QApplication app(argc, argv);
+#ifdef Q_OS_WIN
+    if (scaled) qunsetenv("QT_SCALE_FACTOR"); // the shells started here must not inherit it
+    // Windows has no Menlo, and what Qt picks in its place is a thin Courier.
+    QFont::insertSubstitutions(QStringLiteral("Menlo"), {QStringLiteral("Cascadia Mono"), QStringLiteral("Consolas")});
+#endif
+    // Asked each time a preview opens, so an install made while running is picked up.
+    const auto ide = [](const QString &action, const char *answer) {
+        return CoreBridge::openIn(QStringLiteral("pluminate-ide"), action).toObject().value(QLatin1String(answer)).toBool();
+    };
+    PluminateLink::setLauncher({[ide] { return ide({}, "installed"); }, [ide] { return ide(QStringLiteral("start"), "opened"); }});
     QApplication::setApplicationName("PlumTerm");
 #ifdef Q_OS_LINUX
     QGuiApplication::setDesktopFileName(QStringLiteral("plumterm"));

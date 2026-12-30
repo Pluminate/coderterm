@@ -7,6 +7,7 @@
 #include <QTimer>
 #include <QWidget>
 #include <optional>
+#include <utility>
 
 class ComboBox;
 class QFrame;
@@ -22,6 +23,7 @@ class QVBoxLayout;
 class ChatInput;
 class ChatText;
 class ChatPane;
+class FilePreview;
 
 // pluminate-ai's chat drawn with widgets: its sessions, the transcript, and a box to type in. The
 // program stays in the pane's terminal underneath and says what to show (see its cli/NativeChat.h).
@@ -31,7 +33,10 @@ public:
     ChatView(QLocalSocket *socket, bool dark, QWidget *parent = nullptr);
 
     void setDark(bool dark);
+    void applyFont(); // the one chosen in Settings
     void focusInput();
+    // The pane's working folder, for file names in messages when the chat has no repository of its own.
+    void setDirectory(const QString &directory) { m_directory = directory; }
     void copy();
     void paste();
     void selectAll();
@@ -60,6 +65,7 @@ private:
     void addItem(const QJsonObject &item);
     void addDelta(const QString &text);
     void flushDelta();
+    void showConversation();
     void clearTranscript();
     void append(QWidget *widget);
     ChatText *text(const QString &body, bool markdown, const char *name);
@@ -73,6 +79,8 @@ private:
     void showGit();
     void addStep(const QString &title);
     void layoutPane();
+    QStringList codeDirectories() const;
+    FilePreview *preview();
     void showQueue();
     void setRunning(bool running);
     void spin(); // one frame of the spinner on the sessions that are working
@@ -80,6 +88,25 @@ private:
     void restyle();
 
     QPointer<QLocalSocket> m_socket;
+    QWidget *m_main = nullptr; // the conversation's column
+    FilePreview *m_preview = nullptr;
+    std::optional<bool> m_paneBeforeFile;
+    QString m_directory;
+    struct Exchange {
+        QString message, answer, reply;
+        QPointer<QWidget> row; // your message in the transcript
+        bool newBlock = false; // the agent used a tool since it last wrote
+        void write(const QString &text) {
+            if (std::exchange(newBlock, false)) {
+                answer.clear();
+                if (!reply.isEmpty()) reply += QStringLiteral("\n\n");
+            }
+            answer += text;
+            reply += text;
+        }
+    };
+    QList<Exchange> m_exchanges;
+    QTimer m_talkTimer; // one rebuild for a burst of changes
     ChatPane *m_pane = nullptr;
     QToolButton *m_paneButton = nullptr;
     std::optional<bool> m_paneAsked; // unset: it opens by itself for changes and media in a wide view
@@ -92,6 +119,7 @@ private:
     QHash<QString, int> m_stepCounts;
     QStringList m_stepKinds;
     bool m_dark;
+    QString m_fontApplied; // family and size
 
     QToolButton *m_sidebarButton = nullptr;
     QLabel *m_title = nullptr;

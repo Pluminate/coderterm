@@ -14,6 +14,8 @@
 #include <QVBoxLayout>
 #include <functional>
 
+#include "ChatActivity.h"
+
 // What the session has to browse beside its conversation: the files it changed, the media it shared
 // and what its agents did. The program sends it all as one "side" message.
 class ChatPane : public QWidget {
@@ -53,22 +55,40 @@ public:
             if (kinds.contains(QFileInfo(path).suffix().toLower())) QDesktopServices::openUrl(QUrl::fromLocalFile(path));
         });
 
+        m_talk = new ChatActivity();
+
         m_activity = new QListWidget();
-        m_activity->setObjectName(QStringLiteral("paneActivity"));
+        m_activity->setObjectName(QStringLiteral("paneTrace"));
         m_activity->setTextElideMode(Qt::ElideRight);
         m_activity->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
         m_tabs->addTab(changes, QStringLiteral("Changes"));
         m_tabs->addTab(m_media, QStringLiteral("Media"));
-        m_tabs->addTab(m_activity, QStringLiteral("Activity"));
+        m_tabs->addTab(m_talk, QStringLiteral("Activity"));
+        m_tabs->addTab(m_activity, QStringLiteral("Trace"));
     }
 
     bool hasFiles() const { return m_files->count() + m_media->count() > 0; }
-    bool hasContent() const { return m_files->count() + m_media->count() + m_activity->count() > 0; }
+    bool hasContent() const { return m_preview || hasSide() || m_talk->count() > 0; }
+    ChatActivity *conversation() const { return m_talk; }
+
+    // A file looked at from the conversation gets a tab of its own, after the three the session fills.
+    void showFile(QWidget *preview) {
+        if (m_tabs->indexOf(preview) < 0) m_tabs->addTab(preview, QStringLiteral("File"));
+        m_preview = preview;
+        m_tabs->setCurrentWidget(preview);
+    }
+    void closeFile() {
+        if (m_preview) m_tabs->removeTab(m_tabs->indexOf(m_preview));
+        if (m_preview) m_preview->hide();
+        m_preview = nullptr;
+    }
+    bool fileShown() const { return m_preview && m_tabs->currentWidget() == m_preview; }
+    QTabWidget *tabs() const { return m_tabs; }
 
     // Only what changed is rebuilt: this arrives at nearly every step, under someone who is reading.
     void show(const QJsonObject &side) {
-        const bool wasEmpty = !hasContent();
+        const bool wasEmpty = !hasSide();
         const QJsonArray changes = side.value("changes").toArray(), media = side.value("media").toArray(),
                          activity = side.value("activity").toArray();
         if (changes != m_changesData) {
@@ -122,12 +142,15 @@ public:
         }
 
         const QListWidget *lists[] = {m_files, m_media, m_activity};
-        const char *names[] = {"Changes", "Media", "Activity"};
+        const char *names[] = {"Changes", "Media", "Trace"};
+        const int tab[] = {0, 1, 3};
         for (int i = 0; i < 3; ++i)
-            m_tabs->setTabText(i, QStringLiteral("%1 (%2)").arg(QLatin1String(names[i])).arg(lists[i]->count()));
+            m_tabs->setTabText(tab[i], QStringLiteral("%1 (%2)").arg(QLatin1String(names[i])).arg(lists[i]->count()));
         // The first thing there is to see comes up by itself.
-        for (int i = 0; wasEmpty && i < 3; ++i) {
-            if (lists[i]->count()) { m_tabs->setCurrentIndex(i); break; }
+        // Not from under someone reading a file or the conversation.
+        const bool reading = m_tabs->currentWidget() == m_talk || (m_preview && m_tabs->currentWidget() == m_preview);
+        for (int i = 0; wasEmpty && !reading && i < 3; ++i) {
+            if (lists[i]->count()) { m_tabs->setCurrentIndex(tab[i]); break; }
         }
     }
 
@@ -140,9 +163,13 @@ public:
     }
 
 private:
+    bool hasSide() const { return m_files->count() + m_media->count() + m_activity->count() > 0; }
+
+    ChatActivity *m_talk = nullptr; // what was asked and answered
     DiffHtml m_render;
     QJsonArray m_changesData, m_mediaData, m_activityData;
     QString m_shown;
+    QWidget *m_preview = nullptr; // the File tab, while it is open
     QTabWidget *m_tabs = nullptr;
     QListWidget *m_files = nullptr, *m_media = nullptr, *m_activity = nullptr;
     QTextBrowser *m_diff = nullptr;

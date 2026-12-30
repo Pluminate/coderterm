@@ -45,6 +45,12 @@
 #include <functional>
 
 #include "MenuStyle.h"
+#include "TextFont.h"
+#include "CodeSearch.h"
+#include "FileLinks.h"
+#include "FilePreview.h"
+#include <QAbstractTextDocumentLayout>
+#include <QRegularExpression>
 #include <QTextTable>
 
 // Text of a message: selectable, as tall as what is in it, never scrolling on its own.
@@ -58,15 +64,29 @@ public:
         setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
         document()->setDocumentMargin(0);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        connect(this, &QTextBrowser::anchorClicked, this, [](const QUrl &url) {
+        connect(this, &QTextBrowser::anchorClicked, this, [this](const QUrl &url) {
             if (url.scheme() == QLatin1String("http") || url.scheme() == QLatin1String("https")) QDesktopServices::openUrl(url);
+            else if (openReference) openReference(url.toString()); // "Foo.kt:76" reads as a scheme to QUrl
         });
+        viewport()->setMouseTracking(true);
     }
+    std::function<QStringList()> directories;
+    std::function<void(const QString &)> openReference, lookUp;
+    void reshow() { show(QString(m_body), m_markdown); } // after the font has changed
     void show(const QString &body, bool markdown) {
+        m_body = body;
+        m_markdown = markdown;
         if (markdown) document()->setMarkdown(body, QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub)
                                                         | QTextDocument::MarkdownNoHTML);
         else setPlainText(body);
         if (markdown) space();
+        // Qt's own choice for code on Windows is Courier New.
+#ifdef Q_OS_WIN
+        if (markdown) setCodeFont();
+#else
+        if (markdown && !TextFont::chosenFamily.isEmpty()) setCodeFont();
+#endif
+        markReferences();
         fit();
     }
     // How wide it would be on one line, for a bubble that hugs a short message.
@@ -76,7 +96,157 @@ public:
         return widest + 6;
     }
 
+protected:
+    void mouseMoveEvent(QMouseEvent *e) override {
+        QTextBrowser::mouseMoveEvent(e);
+        if (e->buttons() == Qt::NoButton && anchorAt(e->position().toPoint()).isEmpty())
+            viewport()->setCursor(targetAt(e->position(), e->modifiers()).text.isEmpty() ? Qt::IBeamCursor : Qt::PointingHandCursor);
+    }
+    void mouseReleaseEvent(QMouseEvent *e) override {
+        const bool plain = e->button() == Qt::LeftButton && !textCursor().hasSelection()
+                           && anchorAt(e->position().toPoint()).isEmpty();
+        const Target target = plain ? targetAt(e->position(), e->modifiers()) : Target{};
+        QTextBrowser::mouseReleaseEvent(e);
+        if (target.text.isEmpty()) return;
+        if (target.web) {
+            QDesktopServices::openUrl(QUrl(target.text));
+            return;
+        }
+        const auto &open = target.name ? lookUp : openReference;
+        if (open) open(target.text);
+    }
+
 private:
+    struct Target {
+        QString text;
+        bool name = false; // a class or function to look up, rather than a file
+        bool web = false;  // an address for the browser
+    };
+    void setCodeFont() {
+        QList<std::pair<int, int>> code;
+        for (QTextBlock b = document()->begin(); b.isValid(); b = b.next())
+            for (auto it = b.begin(); !it.atEnd(); ++it)
+                if (const QTextFragment f = it.fragment(); f.isValid() && f.charFormat().fontFixedPitch())
+                    code.append({f.position(), f.length()});
+        QTextCharFormat font;
+        font.setFontFamilies(TextFont::chosenFamily.isEmpty()
+                                 ? QStringList{QStringLiteral("Cascadia Mono"), QStringLiteral("Consolas")}
+                                 : TextFont::monospace());
+        QTextCursor edit(document());
+        edit.beginEditBlock();
+        for (const auto &[position, length] : std::as_const(code)) {
+            edit.setPosition(position);
+            edit.setPosition(position + length, QTextCursor::KeepAnchor);
+            edit.mergeCharFormat(font);
+        }
+        edit.endEditBlock();
+    }
+    QString m_body;
+    bool m_markdown = false;
+    // Where the web addresses are. Markdown's own links are anchors; these are the ones it leaves as text, in code
+    // or in what was typed.
+    static QList<std::pair<qsizetype, qsizetype>> addresses(const QString &line) {
+        static const QRegularExpression re(QStringLiteral("\\bhttps?://[^\\s<>\"'`]+"));
+        QList<std::pair<qsizetype, qsizetype>> found;
+        for (auto it = re.globalMatch(line); it.hasNext();) {
+            const auto m = it.next();
+            QString url = m.captured();
+            // The stop or bracket that ends the sentence is not part of it.
+            while (!url.isEmpty()
+                   && (QStringLiteral(".,;:!?").contains(url.back())
+                       || (url.back() == QLatin1Char(')') && url.count(QLatin1Char('(')) < url.count(QLatin1Char(')')))))
+                url.chop(1);
+            found.append({m.capturedStart(), url.size()});
+        }
+        return found;
+    }
+    static const QRegularExpression &named() {
+        static const QRegularExpression re(QStringLiteral(
+            "[\\w.~/…-]*[\\w-]\\.(c|h|cc|cpp|hpp|mm|m|kt|kts|java|swift|rs|go|py|rb|js|jsx|ts|tsx|json|yml|yaml|toml|xml|"
+            "gradle|cmake|sh|md|txt|html|css)\\b((?::|#L)\\d+(?::\\d+)?)?"));
+        return re;
+    }
+    // A type has two capitals or more with small letters between: InputFieldConfig, not Enter or README.
+    static const QRegularExpression &type() {
+        static const QRegularExpression re(QStringLiteral("^[A-Z][a-z0-9]+[A-Z][A-Za-z0-9]*$"));
+        return re;
+    }
+    // Underlines what a plain click would open, so that it looks like it can be.
+    void markReferences() {
+        QTextCharFormat link;
+        // On your own blue message the text's colour is the one that reads.
+        if (objectName() != QLatin1String("user")) link.setForeground(QColor("#4c8dff"));
+        link.setFontUnderline(true);
+        QTextCursor edit(document()); // one layout for all of it
+        edit.beginEditBlock();
+        for (QTextBlock b = document()->begin(); b.isValid(); b = b.next()) {
+            const QString line = b.text();
+            const auto mark = [&](qsizetype from, qsizetype length) {
+                QTextCursor cursor(document());
+                cursor.setPosition(b.position() + int(from));
+                cursor.setPosition(b.position() + int(from + length), QTextCursor::KeepAnchor);
+                cursor.mergeCharFormat(link);
+            };
+            const auto isCode = [&](qsizetype at) {
+                QTextCursor cursor(document());
+                cursor.setPosition(b.position() + int(at) + 1);
+                return cursor.charFormat().fontFixedPitch();
+            };
+            const auto urls = addresses(line);
+            for (const auto &[start, length] : urls) mark(start, length);
+            const auto inAddress = [&urls](qsizetype at) {
+                for (const auto &[start, length] : urls)
+                    if (at >= start && at < start + length) return true;
+                return false;
+            };
+            for (auto it = named().globalMatch(line); it.hasNext();) {
+                const auto m = it.next();
+                if (inAddress(m.capturedStart())) continue;
+                const bool code = isCode(m.capturedStart());
+                if (!m.captured(2).isEmpty() || code) mark(m.capturedStart(), m.capturedLength());
+            }
+            static const QRegularExpression words(QStringLiteral("\\b\\w+\\b"));
+            for (auto it = words.globalMatch(line); it.hasNext();) {
+                const auto m = it.next();
+                if (!inAddress(m.capturedStart()) && type().match(m.captured()).hasMatch() && isCode(m.capturedStart())) mark(m.capturedStart(), m.capturedLength());
+            }
+        }
+        edit.endEditBlock();
+    }
+
+    // What a click here would open: a file that is mentioned, a type written as code, or with Ctrl (Cmd) any name.
+    Target targetAt(const QPointF &at, Qt::KeyboardModifiers modifiers) const {
+        const QPointF scrolled(horizontalScrollBar()->value(), verticalScrollBar()->value());
+        const int position = document()->documentLayout()->hitTest(at + scrolled, Qt::ExactHit);
+        if (position < 0) return {};
+        const QTextBlock block = document()->findBlock(position);
+        const QString line = block.text();
+        const int i = position - block.position();
+        if (i < 0 || i >= line.size()) return {};
+        const auto isWord = [&line](int k) { return line[k].isLetterOrNumber() || line[k] == QLatin1Char('_'); };
+        int from = i, to = i;
+        while (from > 0 && isWord(from - 1)) --from;
+        while (to < line.size() && isWord(to)) ++to;
+        const QString word = line.mid(from, to - from);
+        for (const auto &[start, length] : addresses(line))
+            if (i >= start && i < start + length) return {line.mid(start, length), false, true};
+        if (modifiers & Qt::ControlModifier) return CodeSearch::isName(word) ? Target{word, true} : Target{};
+
+        QTextCursor cursor(document());
+        cursor.setPosition(position + 1);
+        const bool code = cursor.charFormat().fontFixedPitch();
+        if (const FileLink link = findFileLink(line, i, directories ? directories() : QStringList()); link.isValid())
+            return {line.mid(link.startCol, link.endCol - link.startCol), false};
+        // A file named without its folders: only when it has a line number or is written as code.
+        for (auto it = named().globalMatch(line); it.hasNext();) {
+            const auto m = it.next();
+            if (i >= m.capturedStart() && i < m.capturedEnd() && (code || !m.captured(2).isEmpty())) return {m.captured(0), false};
+        }
+        // A type has two capitals or more with small letters between: InputFieldConfig, not Enter or README.
+        if (code && type().match(word).hasMatch()) return {word, true};
+        return {};
+    }
+
     // Qt reads Markdown in with next to no space in it.
     void space() {
         const QColor shade(128, 128, 128, 36); // reads on light and dark alike
@@ -247,7 +417,7 @@ QString diffHtml(const QString &diff, bool dark) {
 
 namespace {
 
-enum SessionRole { RunningRole = Qt::UserRole + 1, HeaderRole, CrossRole, OpenRole, CountRole, ExpandedRole };
+enum SessionRole { RunningRole = Qt::UserRole + 1, HeaderRole, CrossRole, OpenRole, CountRole, ExpandedRole, SpinRole };
 
 // The same stroke as the dropdowns' arrow: points right when folded, down when open.
 void drawChevron(QPainter *painter, const QPointF &center, bool open, const QColor &color) {
@@ -294,7 +464,7 @@ public:
         const QRect line = r.adjusted(0, 12, 0, 0);
         drawChevron(painter, QPointF(line.left() + 10, line.center().y() + 1), index.data(ExpandedRole).toBool(), color);
         QFont font = option.font;
-        font.setPixelSize(11);
+        font.setPixelSize(TextFont::scaled(11));
         font.setWeight(QFont::DemiBold);
         font.setLetterSpacing(QFont::AbsoluteSpacing, 0.8);
         painter->setFont(font);
@@ -311,12 +481,20 @@ public:
         QStyleOptionViewItem o = option;
         initStyleOption(&o, index);
         const bool cross = index.data(CrossRole).toBool();
+        const QPixmap spinner = index.data(RunningRole).toBool() ? index.data(SpinRole).value<QPixmap>() : QPixmap();
         QStyle *style = o.widget->style();
-        if (cross) { // cut the title short of it
-            const int room = style->subElementRect(QStyle::SE_ItemViewItemText, &o, o.widget).width() - kCross;
+        if (cross || !spinner.isNull()) { // cut the title short of them
+            const int room = style->subElementRect(QStyle::SE_ItemViewItemText, &o, o.widget).width()
+                             - kCross * (int(cross) + int(!spinner.isNull()));
             o.text = o.fontMetrics.elidedText(o.text, Qt::ElideRight, room);
         }
         style->drawControl(QStyle::CE_ItemViewItem, &o, painter, o.widget);
+        // At the end of the row, where the × goes, and left of it when the row has both.
+        if (!spinner.isNull()) {
+            const QSizeF size = spinner.deviceIndependentSize();
+            const qreal right = o.rect.right() - (cross ? kCross : 0);
+            painter->drawPixmap(QPointF(right - (kCross + size.width()) / 2, o.rect.center().y() - size.height() / 2), spinner);
+        }
         if (!cross) return;
         QColor color = o.palette.color(QPalette::Text);
         color.setAlpha(130);
@@ -380,6 +558,7 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     root->addWidget(m_sidebar);
 
     auto *main = new QWidget(this);
+    m_main = main;
     auto *column = new QVBoxLayout(main);
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(0);
@@ -388,6 +567,15 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_pane = new ChatPane([this](const QString &diff) { return diffHtml(diff, m_dark); }, this);
     m_pane->hide();
     root->addWidget(m_pane);
+    m_talkTimer.setSingleShot(true);
+    m_talkTimer.setInterval(0);
+    connect(&m_talkTimer, &QTimer::timeout, this, &ChatView::showConversation);
+    m_pane->conversation()->chosen = [this](int i) {
+        const QWidget *row = i < m_exchanges.size() ? m_exchanges[i].row.data() : nullptr;
+        if (!row) return;
+        m_follow = false;
+        m_scroll->verticalScrollBar()->setValue(row->y());
+    };
 
     // Header
     auto *header = new QWidget(main);
@@ -455,6 +643,7 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_paneButton->setAccessibleName(QStringLiteral("pane"));
     connect(m_paneButton, &QToolButton::clicked, this, [this] {
         m_paneAsked = m_pane->isHidden();
+        m_paneBeforeFile = m_paneAsked;
         if (*m_paneAsked) m_sidebarAsked = false; // the last one asked for gets the room
         layoutForWidth();
     });
@@ -863,10 +1052,8 @@ void ChatView::spin() {
     painter.setPen(QPen(color, 2, Qt::SolidLine, Qt::RoundCap));
     painter.drawArc(ring, -m_angle * 16, 100 * 16); // clockwise
     painter.end();
-    QIcon icon(frame);
-    icon.addPixmap(frame, QIcon::Selected); // else the style tints it on the open session
     for (int i = 0; i < m_sessions->count(); ++i)
-        if (QListWidgetItem *item = m_sessions->item(i); item->data(RunningRole).toBool()) item->setIcon(icon);
+        if (QListWidgetItem *item = m_sessions->item(i); item->data(RunningRole).toBool()) item->setData(SpinRole, frame);
 }
 
 void ChatView::showGit() {
@@ -992,6 +1179,7 @@ void ChatView::confirmClose() {
 }
 
 void ChatView::setRunning(bool running) {
+    if (running != m_running) m_talkTimer.start();
     if (running == m_running) return;
     m_running = running;
     m_statusBar->setVisible(running);
@@ -1014,6 +1202,9 @@ ChatText *ChatView::text(const QString &body, bool markdown, const char *name) {
     view->setObjectName(QLatin1String(name));
     view->installEventFilter(this);
     view->show(body, markdown);
+    view->directories = [this] { return codeDirectories(); };
+    view->openReference = [this](const QString &reference) { preview()->openReference(reference, codeDirectories()); };
+    view->lookUp = [this](const QString &name) { preview()->lookUp(name, codeDirectories()); };
     return view;
 }
 
@@ -1023,6 +1214,8 @@ void ChatView::append(QWidget *widget) {
 }
 
 void ChatView::clearTranscript() {
+    m_exchanges.clear();
+    m_talkTimer.start();
     m_flush.stop();
     m_live = nullptr;
     m_steps = nullptr;
@@ -1047,11 +1240,24 @@ void ChatView::addDelta(const QString &delta) {
         m_steps = nullptr;
     }
     m_liveText += delta;
+    if (!m_exchanges.isEmpty()) m_exchanges.last().write(delta);
     if (!m_flush.isActive()) m_flush.start();
 }
 
+void ChatView::showConversation() {
+    QList<ChatActivity::Turn> turns;
+    for (const Exchange &e : std::as_const(m_exchanges)) turns.append({e.message, e.answer, e.reply, false});
+    if (!turns.isEmpty()) turns.last().working = m_running;
+    const bool had = m_pane->hasContent();
+    m_pane->conversation()->show(turns);
+    if (had != m_pane->hasContent()) layoutForWidth();
+}
+
 void ChatView::flushDelta() {
-    if (m_live) m_live->show(m_liveText, true);
+    if (m_live) {
+        m_live->show(m_liveText, true);
+        m_talkTimer.start();
+    }
 }
 
 void ChatView::addItem(const QJsonObject &item) {
@@ -1083,11 +1289,19 @@ void ChatView::addItem(const QJsonObject &item) {
         layout->addWidget(bubble, 4);
         append(row);
         m_follow = true;
+        m_exchanges.append({body, {}, {}, row});
+        m_talkTimer.start();
     } else if (kind == QLatin1String("assistant")) {
         if (!title.isEmpty()) append(label(title, "muted"));
         append(text(body, true, "assistant"));
+        if (!m_exchanges.isEmpty() && !item.value("aside").toBool()) {
+            m_exchanges.last().write(body);
+            m_exchanges.last().newBlock = true;
+            m_talkTimer.start();
+        }
     } else if (kind == QLatin1String("tool")) {
         addStep(title);
+        if (!m_exchanges.isEmpty()) m_exchanges.last().newBlock = true;
     } else if (kind == QLatin1String("route")) {
         append(label(title, "muted"));
     } else if (kind == QLatin1String("note")) {
@@ -1127,6 +1341,11 @@ void ChatView::addItem(const QJsonObject &item) {
         layout->addWidget(label(title, "cardTitle"));
         if (!body.isEmpty()) layout->addWidget(text(body, false, "cardBody"));
         append(card);
+        if (kind == QLatin1String("error") && !m_exchanges.isEmpty()) {
+            m_exchanges.last().newBlock = true;
+            m_exchanges.last().write(title);
+            m_talkTimer.start();
+        }
     }
 }
 
@@ -1365,8 +1584,51 @@ void ChatView::resizeEvent(QResizeEvent *e) {
 }
 
 // A split pane can be narrow: the sessions fold away and the pickers give up room before anything is cut.
+QStringList ChatView::codeDirectories() const {
+    QStringList dirs{m_state.value("git").toObject().value("folder").toString(), m_directory};
+    dirs << CodeSearch::repositoryOf(m_directory);
+    dirs.removeAll(QString());
+    dirs.removeDuplicates();
+    return dirs;
+}
+
+FilePreview *ChatView::preview() {
+    if (m_preview) return m_preview;
+    m_preview = new FilePreview(m_dark, this);
+    m_preview->hide();
+    connect(m_preview, &FilePreview::opened, this, [this] {
+        if (!m_pane->fileShown()) {
+            if (m_pane->tabs()->indexOf(m_preview) < 0) m_paneBeforeFile = m_paneAsked;
+            m_pane->showFile(m_preview);
+        }
+        m_paneAsked = true;
+        m_sidebarAsked = false; // the last one asked for gets the room
+        layoutForWidth();
+    });
+    connect(m_preview, &FilePreview::closeRequested, this, [this] {
+        m_pane->closeFile();
+        m_paneAsked = m_paneBeforeFile;
+        layoutForWidth();
+        focusInput();
+    });
+    connect(m_pane->tabs(), &QTabWidget::currentChanged, this, [this] { layoutForWidth(); });
+    return m_preview;
+}
+
 void ChatView::layoutForWidth() {
-    const int paneWidth = qBound(280, width() * 34 / 100, 460), sideWidth = m_sidebar->maximumWidth(); // it is fixed
+    const bool file = m_pane->fileShown();
+    // Too narrow to sit side by side: the file covers the conversation until it is closed.
+    const bool cover = file && width() < 640;
+    m_main->setVisible(!cover);
+    if (cover) {
+        m_sidebar->hide();
+        m_pane->setMinimumWidth(0);
+        m_pane->setMaximumWidth(QWIDGETSIZE_MAX);
+        m_pane->setVisible(true);
+        return;
+    }
+    const int paneWidth = file ? qBound(300, width() * 46 / 100, 680) : qBound(280, width() * 34 / 100, 460),
+              sideWidth = m_sidebar->maximumWidth(); // it is fixed
     bool pane = m_pane->hasContent() && width() >= 640 && m_paneAsked.value_or(m_pane->hasFiles() && width() >= 1000);
     bool sidebar = m_wantSidebar && (m_sidebarAsked ? width() >= 480 : width() >= 720);
     // The conversation keeps 420px; of the two side columns, one opened by hand wins.
@@ -1393,6 +1655,7 @@ void ChatView::setDark(bool dark) {
     for (ComboBox *box : {m_agent, m_model, m_effort}) box->setDark(dark);
     restyle();
     m_pane->showDiff();
+    if (m_preview) m_preview->setDark(dark);
 }
 
 void ChatView::restyle() {
@@ -1444,8 +1707,15 @@ void ChatView::restyle() {
         "#pane QTabBar::tab { background: transparent; color: @muted; padding: 5px 9px; border: none; border-bottom: 2px solid transparent; font-size: 12px; }"
         "#pane QTabBar::tab:selected { color: @text; border-bottom-color: @accent; }"
         "#pane QListWidget { font-size: 12px; }"
-        "#pane QListWidget#paneActivity { font-family: Menlo, Consolas, monospace; font-size: 11px; }"
+        "#pane QListWidget#paneTrace { font-family: Menlo, Consolas, monospace; font-size: 11px; }"
         "#pane QListWidget::item { padding: 4px 6px; }"
+        "#turns { background: transparent; }"
+        "#paneActivity { background: transparent; }"
+        "#turn { background: @back; border: 1px solid @edge; border-radius: 9px; }"
+        "#turn:hover { border-color: @accent; }"
+        "QLabel#turnMessage { font-size: 12px; font-weight: 600; }"
+        "QLabel#turnReply { font-size: 12px; color: @muted; }"
+        "QPushButton#turnMore { background: transparent; border: none; color: @accent; font-size: 12px; padding: 2px 0 0 0; }"
         "#pane QSplitter::handle { background: @edge; height: 1px; }"
         "QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }"
         "QScrollBar::handle:vertical { background: @edge; border-radius: 3px; min-height: 30px; }"
@@ -1453,5 +1723,15 @@ void ChatView::restyle() {
     const std::pair<const char *, QString> colors[] = {{"@back", back}, {"@panel", panel}, {"@field", field}, {"@edge", edge},
         {"@text", text}, {"@muted", muted}, {"@hover", hover}, {"@picked", picked}, {"@bubble", bubble}, {"@accent", accent}};
     for (const auto &[name, color] : colors) sheet.replace(QLatin1String(name), color);
-    setStyleSheet(sheet);
+    setStyleSheet(TextFont::apply(sheet));
+    m_fontApplied = TextFont::chosenFamily + QString::number(TextFont::chosenSize);
+}
+
+void ChatView::applyFont() {
+    if (m_preview) m_preview->applyFont();
+    if (m_fontApplied == TextFont::chosenFamily + QString::number(TextFont::chosenSize)) return;
+    restyle();
+    for (QTextBrowser *browser : findChildren<QTextBrowser *>())
+        if (auto *message = dynamic_cast<ChatText *>(browser); message && message->objectName() != QLatin1String("diff"))
+            message->reshow();
 }

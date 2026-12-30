@@ -16,6 +16,8 @@
 #include "CoreBridge.h"
 #include "GlobalHotkey.h"
 #include "MenuStyle.h"
+#include "TextFont.h"
+#include <QFontDatabase>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <dwmapi.h>
@@ -145,6 +147,33 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
     themeRow->addStretch();
     appearanceLayout->addRow(makeLabel(QStringLiteral("Theme:"), appearanceBox), themeRow);
 
+    // For the terminal, the chat and the file preview, where only a fixed-width font lines up.
+    m_fontCombo = new ComboBox(dark, appearanceBox);
+    m_fontCombo->setMinimumWidth(240);
+    m_fontCombo->setMaxVisibleItems(14);
+    m_fontCombo->addItem(QStringLiteral("Default"), QString());
+    for (const QString &family : QFontDatabase::families())
+        if (QFontDatabase::isFixedPitch(family) && !QFontDatabase::isPrivateFamily(family)) m_fontCombo->addItem(family, family);
+    const QString family = s.value(QStringLiteral("fontFamily")).toString();
+    if (!family.isEmpty() && m_fontCombo->findData(family) < 0) m_fontCombo->addItem(family, family); // set by hand
+    m_fontCombo->setCurrentIndex(qMax(0, m_fontCombo->findData(family)));
+    auto *fontRow = new QHBoxLayout();
+    fontRow->addWidget(m_fontCombo);
+    fontRow->addStretch();
+    appearanceLayout->addRow(makeLabel(QStringLiteral("Font:"), appearanceBox), fontRow);
+
+    m_sizeCombo = new ComboBox(dark, appearanceBox);
+    m_sizeCombo->setMinimumWidth(120);
+    m_sizeCombo->setMaxVisibleItems(14);
+    for (int size = TextFont::kSmallest; size <= TextFont::kLargest; ++size)
+        m_sizeCombo->addItem(size == TextFont::kDefaultSize ? QStringLiteral("%1 (default)").arg(size) : QString::number(size), size);
+    const int size = s.value(QStringLiteral("fontSize")).toInt(TextFont::kDefaultSize);
+    m_sizeCombo->setCurrentIndex(qMax(0, m_sizeCombo->findData(size)));
+    auto *sizeRow = new QHBoxLayout();
+    sizeRow->addWidget(m_sizeCombo);
+    sizeRow->addStretch();
+    appearanceLayout->addRow(makeLabel(QStringLiteral("Font Size:"), appearanceBox), sizeRow);
+
     mainLayout->addWidget(appearanceBox);
 
     // Shortcuts Group
@@ -246,6 +275,8 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
 void SettingsDialog::save() {
     QJsonObject patch;
     patch[QStringLiteral("theme")] = m_themeCombo->currentData().toString();
+    patch[QStringLiteral("fontFamily")] = m_fontCombo->currentData().toString();
+    patch[QStringLiteral("fontSize")] = m_sizeCombo->currentData().toInt();
     patch[QStringLiteral("globalHotkey")] = m_hotkeyEdit->text().trimmed();
     patch[QStringLiteral("rerunShortcut")] = m_rerunEdit->text().trimmed();
     patch[QStringLiteral("runShortcut")] = m_runEdit->text().trimmed();

@@ -13,6 +13,8 @@ public:
 
 private:
     QComboBox *m_themeCombo = nullptr;
+    QComboBox *m_fontCombo = nullptr;
+    QComboBox *m_sizeCombo = nullptr;
     QLineEdit *m_hotkeyEdit = nullptr;
     QLineEdit *m_rerunEdit = nullptr;
     QLineEdit *m_runEdit = nullptr;

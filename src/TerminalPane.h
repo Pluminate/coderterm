@@ -5,6 +5,8 @@
 #include <QWidget>
 
 class AskAiBar;
+class FilePreview;
+class QSplitter;
 #include "ChatView.h"
 class QLocalSocket;
 class PaneHeader;
@@ -27,6 +29,7 @@ public:
 
     void setActive(bool active);
     void setDark(bool dark);
+    void applyFont(); // the one chosen in Settings
     bool isActive() const { return m_isActive; }
     // Set when the program asks for the user; cleared when the pane is activated.
     void setAttention(bool on);
@@ -40,6 +43,9 @@ public:
     // Draws the chat of a program running in this pane over its terminal; false when one is showing.
     bool openChat(QLocalSocket *socket);
     ChatView *chat() const { return m_chat; }
+    FilePreview *preview(); // beside the terminal, made when first asked for
+    void closePreview();
+    bool copyPreview();     // true when the preview has the focus and took the copy
     void toggleSearch();
     void toggleAi();
     void toggleTask();
@@ -60,10 +66,12 @@ signals:
     void attentionChanged(TerminalPane *pane);
 
 protected:
+    void resizeEvent(QResizeEvent *e) override;
     void mousePressEvent(QMouseEvent *e) override;
     void changeEvent(QEvent *e) override;
 
 private:
+    void layoutPreview();
     void runCommandInTerminal(const QString &cmd);
 
     PaneHeader *m_header = nullptr;
@@ -71,6 +79,9 @@ private:
     AskAiBar *m_aiBar = nullptr;
     TaskBar *m_taskBar = nullptr;
     TerminalView *m_view = nullptr;
+    QFont m_platformFont;
+    QSplitter *m_split = nullptr; // the terminal and the preview
+    QPointer<FilePreview> m_preview;
     QPointer<ChatView> m_chat;
     bool m_dark = true;
     bool m_isActive = false;

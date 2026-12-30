@@ -11,6 +11,22 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [Unreleased]
+
+### Added
+- Click a file name in a terminal or the chat to preview it beside the conversation, at its line.
+- Click a class written as code in the chat, or Cmd-click any name, to see its definition and usages (a text search of the Git project).
+- **Open in Pluminate** jumps from the preview to the same line in the IDE.
+- Web addresses in the chat are clickable, also inside code and in your own messages. In a terminal they open with a plain click.
+- The chat's **Activity** tab lists what you asked and how each reply ended, with **More** to expand. The tool calls moved to **Trace**.
+
+### Changed
+- **Settings › Appearance** has a font and a font size for the terminal, the chat and the file preview.
+- A session that is working shows its spinner at the end of its row.
+
+### Fixed
+- Windows: text is larger, and code in the chat uses Cascadia Mono or Consolas instead of Courier New.
+
 ## [1.2.1] - 2026-12-30
 - The terminal engine moved to `engine/`, shared with the Pluminate IDE.
 - pluminate-ai chat: a right pane with the changes, media and activity of the session.
