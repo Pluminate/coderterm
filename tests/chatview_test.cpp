@@ -935,26 +935,79 @@ private slots:
         QVERIFY(card->isHidden());
     }
 
-    void aPastedPictureOpensWhenClicked() {
+    void aPastedPictureIsNamedInTheText() {
         QTemporaryDir dir;
-        const QString path = dir.filePath("shot one.png");
-        QImage image(300, 200, QImage::Format_RGB32);
-        image.fill(Qt::red);
-        QVERIFY(image.save(path));
+        const auto picture = [&dir](const QString &name) {
+            QImage image(30, 20, QImage::Format_RGB32);
+            image.fill(Qt::red);
+            const QString path = dir.filePath(name);
+            image.save(path);
+            return path;
+        };
+        const QString one = picture("one.png"), two = picture("two.png");
         ChatView chat(nullptr, true);
         chat.resize(900, 700);
         chat.show();
-        chat.receive({{"type", "draft"}, {"text", ""}, {"images", QJsonArray{path}}});
-        QLabel *thumbs = nullptr;
-        for (QLabel *label : chat.findChildren<QLabel *>())
-            if (label->text().contains("[Image #1]")) thumbs = label;
-        QVERIFY(thumbs);
-        emit thumbs->linkActivated("0");
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        QVERIFY(input);
+        const auto draft = [&chat](const QString &text, const QString &path) {
+            chat.receive({{"type", "draft"}, {"text", text}, {"images", QJsonArray{path}}});
+        };
+        draft("[Image #1] first", one);
+        draft("then [Image #1]", two); // handed back after the other: numbered past it
+        QCOMPARE(input->toPlainText(), QStringLiteral("[Image #1] first\nthen [Image #2]"));
+
+        QTextCursor at(input->document());
+        at.setPosition(3);
+        const QPoint onTag = input->cursorRect(at).center();
+        QTest::mouseClick(input->viewport(), Qt::LeftButton, {}, onTag);
         auto *view = chat.findChild<QDialog *>("imagePreview");
-        QVERIFY(view && view->windowTitle() == "shot one.png");
-        view->findChild<QPushButton *>()->click();
-        emit thumbs->linkActivated("clear");
-        QVERIFY(thumbs->isHidden());
+        QVERIFY(view && view->windowTitle() == "one.png");
+        view->close();
+
+        at.setPosition(int(QStringLiteral("[Image #1] ").size()));
+        input->setTextCursor(at);
+        QTest::keyClick(input, Qt::Key_Backspace);
+        QCOMPARE(input->toPlainText(), QStringLiteral("first\nthen [Image #2]"));
+        QSignalSpy sent(&chat, &ChatView::sent);
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(sent.count(), 1);
+        const QJsonObject message = sent.at(0).at(0).toJsonObject();
+        QCOMPARE(message.value("text").toString(), QStringLiteral("first\nthen [Image #1]"));
+        QCOMPARE(message.value("images").toArray(), QJsonArray{two});
+    }
+
+    void theRowUnderTheBoxDoesNotOverlap() {
+        ChatView chat(nullptr, true);
+        chat.resize(290, 420);
+        chat.show();
+        chat.receive({{"type", "state"}, {"voice", true},
+                      {"agents", QJsonArray{QJsonObject{{"id", "claude"}, {"name", "Claude Code"}}}}});
+        QCoreApplication::processEvents();
+        auto *mic = chat.findChild<QToolButton *>("mic");
+        QVERIFY(mic && mic->isVisible());
+        for (QWidget *other : mic->parentWidget()->findChildren<QWidget *>(Qt::FindDirectChildrenOnly)) {
+            if (other == mic || !other->isVisible() || qobject_cast<QPlainTextEdit *>(other)) continue;
+            QVERIFY2(!other->geometry().intersects(mic->geometry()), other->metaObject()->className());
+        }
+    }
+
+    void thePullRequestCanBeReadAgain() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 500);
+        chat.show();
+        const QJsonObject pr{{"number", "#1"}, {"title", "Wait"}, {"line", "Open"}, {"url", "https://example.invalid/1"}};
+        chat.receive({{"type", "state"}, {"pr", pr}});
+        auto *refresh = chat.findChild<QToolButton *>("prRefresh");
+        QVERIFY(refresh && refresh->isVisible());
+        QSignalSpy sent(&chat, &ChatView::sent);
+        refresh->click();
+        QCOMPARE(sent.count(), 1);
+        QCOMPARE(sent.at(0).at(0).toJsonObject().value("type").toString(), QStringLiteral("refreshPr"));
+        chat.receive({{"type", "state"}, {"pr", pr}, {"prReading", true}});
+        QVERIFY(!refresh->isEnabled());
+        chat.receive({{"type", "state"}, {"pr", pr}});
+        QVERIFY(refresh->isEnabled());
     }
 
     void anUncheckedBoxIsEmpty() {

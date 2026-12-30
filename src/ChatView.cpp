@@ -31,6 +31,8 @@
 #include <QStyleOptionButton>
 #include <QStylePainter>
 #include <QImageReader>
+#include <QSet>
+#include <QSyntaxHighlighter>
 #include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -434,6 +436,25 @@ private:
     QWidget *m_edge;
 };
 
+// "[Image #1]", which stands in the box for a pasted picture, as Claude Code writes it.
+const QRegularExpression &imageTag() {
+    static const QRegularExpression tag(QStringLiteral("\\[Image #(\\d{1,4})\\]"));
+    return tag;
+}
+
+class ImageTagColors : public QSyntaxHighlighter {
+public:
+    using QSyntaxHighlighter::QSyntaxHighlighter;
+
+protected:
+    void highlightBlock(const QString &text) override {
+        for (auto it = imageTag().globalMatch(text); it.hasNext();) {
+            const auto match = it.next();
+            setFormat(int(match.capturedStart()), int(match.capturedLength()), QColor(0x4c, 0x8d, 0xff));
+        }
+    }
+};
+
 class ChatInput : public QPlainTextEdit {
 public:
     explicit ChatInput(QWidget *parent = nullptr) : QPlainTextEdit(parent) {
@@ -441,12 +462,15 @@ public:
         setTabChangesFocus(true);
         setAcceptDrops(true);
         document()->setDocumentMargin(2);
+        new ImageTagColors(document());
+        viewport()->setMouseTracking(true);
         connect(this, &QPlainTextEdit::textChanged, this, [this] { fit(); });
         fit();
     }
     std::function<void()> onSubmit;
     std::function<bool(QKeyEvent *)> onKey;
     std::function<void(const QStringList &)> onFiles;
+    std::function<void(int)> onImage; // a tag was clicked: its number
 
     void fit() {
         int lines = 0;
@@ -463,7 +487,17 @@ protected:
             if (onSubmit) onSubmit();
             return;
         }
+        if ((e->key() == Qt::Key_Backspace || e->key() == Qt::Key_Delete) && removeTag(e->key() == Qt::Key_Backspace)) return;
         QPlainTextEdit::keyPressEvent(e);
+    }
+    void mouseMoveEvent(QMouseEvent *e) override {
+        QPlainTextEdit::mouseMoveEvent(e);
+        viewport()->setCursor(tagAt(e->position().toPoint()) ? Qt::PointingHandCursor : Qt::IBeamCursor);
+    }
+    void mouseReleaseEvent(QMouseEvent *e) override {
+        QPlainTextEdit::mouseReleaseEvent(e);
+        if (e->button() != Qt::LeftButton || textCursor().hasSelection()) return;
+        if (const int number = tagAt(e->position().toPoint()); number && onImage) onImage(number);
     }
     void resizeEvent(QResizeEvent *e) override {
         QPlainTextEdit::resizeEvent(e);
@@ -491,6 +525,41 @@ protected:
         }
         if (!files.isEmpty() && onFiles) return onFiles(files);
         QPlainTextEdit::insertFromMimeData(source);
+    }
+
+private:
+    // The number of the tag drawn under this point, or 0.
+    int tagAt(const QPoint &point) const {
+        const QTextBlock block = cursorForPosition(point).block();
+        for (auto it = imageTag().globalMatch(block.text()); it.hasNext();) {
+            const auto match = it.next();
+            QTextCursor edge(document());
+            edge.setPosition(block.position() + int(match.capturedStart()));
+            const QRect from = cursorRect(edge);
+            edge.setPosition(block.position() + int(match.capturedEnd()));
+            const QRect to = cursorRect(edge);
+            if (from.top() == to.top() && QRect(from.topLeft(), to.bottomRight()).contains(point)) return match.captured(1).toInt();
+        }
+        return 0;
+    }
+
+    // A tag goes as one, and so does the space that came with it.
+    bool removeTag(bool back) {
+        QTextCursor cursor = textCursor();
+        if (cursor.hasSelection()) return false;
+        const int at = cursor.positionInBlock();
+        for (auto it = imageTag().globalMatch(cursor.block().text()); it.hasNext();) {
+            const auto match = it.next();
+            const int start = int(match.capturedStart()), end = int(match.capturedEnd());
+            const int after = cursor.block().text().mid(end, 1) == QLatin1String(" ") ? end + 1 : end;
+            if (back ? at <= start || at > after : at < start || at >= end) continue;
+            cursor.setPosition(cursor.block().position() + start);
+            cursor.setPosition(cursor.position() + after - start, QTextCursor::KeepAnchor);
+            cursor.removeSelectedText();
+            setTextCursor(cursor);
+            return true;
+        }
+        return false;
     }
 };
 
@@ -661,11 +730,46 @@ namespace {
 
 // The pull request's two lines, each part in the colour of what it says. The button's own text, the same
 // words cut to fit, is what a screen reader hears.
+// A line icon on a 20 by 20 grid, sharp on any screen.
+static QPixmap lineIcon(const QByteArray &shape, const QByteArray &color, int side) {
+    QSvgRenderer renderer(QByteArray("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='")
+                          + color + "' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'>" + shape + "</svg>");
+    QPixmap pixmap(side * 3, side * 3);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    renderer.render(&painter);
+    painter.end();
+    pixmap.setDevicePixelRatio(3);
+    return pixmap;
+}
+
+static QPixmap microphone(const QByteArray &color, int side) {
+    const QByteArray shape = color.isEmpty()
+        ? "<g stroke='none'><rect x='6' y='6' width='8' height='8' rx='1.5' fill='#ffffff'/></g>"
+        : "<rect x='7.5' y='2.5' width='5' height='9' rx='2.5'/><path d='M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5M7.5 17.5h5'/>";
+    return lineIcon(shape, color.isEmpty() ? QByteArray("#ffffff") : color, side);
+}
+
 class PullRequestCard : public QPushButton {
 public:
-    PullRequestCard(const bool &dark, QWidget *parent) : QPushButton(parent), m_dark(dark) {}
+    PullRequestCard(const bool &dark, QWidget *parent) : QPushButton(parent), m_dark(dark) {
+        refresh = new QToolButton(this);
+        refresh->setObjectName(QStringLiteral("prRefresh"));
+        refresh->setFixedSize(22, 22);
+        refresh->setIconSize(QSize(14, 14));
+        refresh->setIcon(QIcon(lineIcon(QByteArrayLiteral("<path d='M16 10a6 6 0 1 1-1.8-4.3M16 3v4h-4'/>"), QByteArrayLiteral("#8b919c"), 14)));
+        refresh->setCursor(Qt::PointingHandCursor);
+        refresh->setFocusPolicy(Qt::NoFocus);
+        refresh->setToolTip(QStringLiteral("Read the pull request again"));
+    }
+    QToolButton *refresh = nullptr; // at the end of the title's line
 
 protected:
+    void resizeEvent(QResizeEvent *e) override {
+        QPushButton::resizeEvent(e);
+        const int high = fontMetrics().height();
+        refresh->move(width() - refresh->width() - 7, (height() - 2 * high) / 2 - 1 + (high - refresh->height()) / 2);
+    }
     void paintEvent(QPaintEvent *) override {
         QStylePainter painter(this);
         QStyleOptionButton frame;
@@ -677,8 +781,8 @@ protected:
             amber(m_dark ? "#fbbf24" : "#b45309"), purple(m_dark ? "#c084fc" : "#7e22ce"),
             blue(m_dark ? "#93c5fd" : "#1d4ed8"), plain(m_dark ? "#9aa1ad" : "#5f6773");
         const QVariantMap pr = property("pr").toMap();
-        const int left = 12, right = width() - 12, high = fontMetrics().height();
-        int x = left, y = (height() - 2 * high) / 2 - 1;
+        const int left = 12, high = fontMetrics().height();
+        int right = width() - 36, x = left, y = (height() - 2 * high) / 2 - 1;
         // Draws what fits, and says whether anything is left to draw after it.
         // A badge is the same colour, faint, in a rounded box behind the words.
         const auto put = [&](const QString &text, const QColor &colour, bool bold = false, bool badge = false) {
@@ -706,6 +810,7 @@ protected:
 
         x = left;
         y += high + 3;
+        right = width() - 12;
         static const QRegularExpression size(QStringLiteral("^(\\+\\d+) (−\\d+)$"));
         const QStringList parts = pr.value("line").toString().split(QStringLiteral("  ·  "), Qt::SkipEmptyParts);
         for (const QString &part : parts) {
@@ -896,6 +1001,7 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     top->addLayout(titles, 1);
     m_pr = new PullRequestCard(m_dark, header);
     m_pr->setObjectName(QStringLiteral("prCard"));
+    connect(static_cast<PullRequestCard *>(m_pr)->refresh, &QToolButton::clicked, this, [this] { send({{"type", "refreshPr"}}); });
     m_pr->setCursor(Qt::PointingHandCursor);
     m_pr->setFocusPolicy(Qt::NoFocus);
     m_pr->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
@@ -1061,23 +1167,12 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     auto *composer = new QVBoxLayout(m_composer);
     composer->setContentsMargins(10, 8, 8, 8);
     composer->setSpacing(6);
-    m_attachments = new QLabel(m_composer);
-    m_attachments->setObjectName(QStringLiteral("muted"));
-    m_attachments->setWordWrap(true);
-    connect(m_attachments, &QLabel::linkActivated, this, [this](const QString &link) {
-        if (link == QLatin1String("clear")) {
-            m_files.clear();
-            return showAttachments();
-        }
-        previewImage(m_files.value(link.toInt()));
-    });
-    m_attachments->hide();
-    composer->addWidget(m_attachments);
     m_input = new ChatInput(m_composer);
     m_input->setPlaceholderText(QStringLiteral("Ask anything…"));
     m_input->installEventFilter(this);
     m_input->onSubmit = [this] { submit(); };
     m_input->onFiles = [this](const QStringList &files) { attach(files); };
+    m_input->onImage = [this](int number) { previewImage(m_files.value(number - 1)); };
     m_input->onKey = [this](QKeyEvent *e) {
         // Ctrl+R records, as in the terminal; on a Mac that is Control, not Command.
 #ifdef Q_OS_MACOS
@@ -1127,9 +1222,13 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     composer->addWidget(m_input);
 
     auto *tools = new QHBoxLayout();
-    tools->setSpacing(6);
+    tools->setSpacing(4);
     auto *clip = new QToolButton(m_composer);
-    clip->setText(QStringLiteral("＋"));
+    clip->setObjectName(QStringLiteral("attach"));
+    clip->setFixedSize(30, 30);
+    clip->setIconSize(QSize(16, 16));
+    clip->setIcon(QIcon(lineIcon(QByteArrayLiteral("<path d='M10 4v12M4 10h12'/>"), QByteArrayLiteral("#8b919c"), 16)));
+    clip->setCursor(Qt::PointingHandCursor);
     clip->setToolTip(QStringLiteral("Attach images"));
     connect(clip, &QToolButton::clicked, this, [this] {
         attach(QFileDialog::getOpenFileNames(this, QStringLiteral("Attach images"), m_state.value("project").toString(),
@@ -1156,6 +1255,7 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
         m_effort->addItem(QStringLiteral("Effort: %1").arg(QLatin1String(level)),
                           qstrcmp(level, "auto") == 0 ? QString() : QString::fromLatin1(level));
     m_optionsButton = new QToolButton(m_composer);
+    m_optionsButton->setObjectName(QStringLiteral("options"));
     m_optionsButton->setText(QStringLiteral("Options"));
     connect(m_optionsButton, &QToolButton::clicked, this, [this] { showOptions(); });
     tools->addWidget(m_optionsButton);
@@ -1165,8 +1265,8 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_mic->setObjectName(QStringLiteral("mic"));
     m_mic->setCursor(Qt::PointingHandCursor);
     m_mic->setFocusPolicy(Qt::NoFocus);
-    m_mic->setFixedSize(32, 32);
-    m_mic->setIconSize(QSize(18, 18));
+    m_mic->setFixedSize(30, 30);
+    m_mic->setIconSize(QSize(17, 17));
     m_mic->hide();
     m_voiceClock = new QTimer(this);
     m_voiceClock->setInterval(500);
@@ -1214,20 +1314,6 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
 }
 
 // A microphone in the given color, or with none the square that stops a recording.
-static QPixmap microphone(const QByteArray &color, int side) {
-    const QByteArray shape = color.isEmpty()
-        ? "<g stroke='none'><rect x='6' y='6' width='8' height='8' rx='1.5' fill='#ffffff'/></g>"
-        : "<rect x='7.5' y='2.5' width='5' height='9' rx='2.5'/><path d='M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5M7.5 17.5h5'/>";
-    QSvgRenderer renderer(QByteArray("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='")
-                          + (color.isEmpty() ? QByteArray("#ffffff") : color) + "' stroke-width='1.6' stroke-linecap='round'>" + shape + "</svg>");
-    QPixmap pixmap(side * 3, side * 3);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    renderer.render(&painter);
-    painter.end();
-    pixmap.setDevicePixelRatio(3);
-    return pixmap;
-}
 
 void ChatView::send(const QJsonObject &message) {
     if (m_socket && m_socket->state() == QLocalSocket::ConnectedState)
@@ -1282,7 +1368,7 @@ void ChatView::showVoice(const QJsonObject &voice) {
 
 void ChatView::voiceButton() {
     const bool recording = m_voice == "recording";
-    m_mic->setIcon(QIcon(recording ? microphone(QByteArray(), 18) : microphone(QByteArrayLiteral("#8b919c"), 18)));
+    m_mic->setIcon(QIcon(recording ? microphone(QByteArray(), 17) : microphone(QByteArrayLiteral("#8b919c"), 17)));
     m_mic->setEnabled(m_voice == "idle" || recording);
     m_mic->setProperty("recording", recording);
     m_mic->style()->unpolish(m_mic); // the style sheet looks at the property
@@ -1307,16 +1393,28 @@ void ChatView::submit() {
         if (m_voice == "recording") send({{"type", "voice"}, {"action", "stop"}});
         return;
     }
-    const QString text = m_input->toPlainText().trimmed();
-    if (text.isEmpty() && m_files.isEmpty()) return;
-    QJsonObject message{{"type", "send"}, {"text", text}, {"images", QJsonArray::fromStringList(m_files)}};
+    const QString typed = m_input->toPlainText().trimmed();
+    if (typed.isEmpty()) return;
+    // Only the pictures still named go, so that "[Image #2]" is the second one sent.
+    QStringList images;
+    QString text;
+    qsizetype done = 0;
+    for (auto it = imageTag().globalMatch(typed); it.hasNext();) {
+        const auto match = it.next();
+        const QString file = m_files.value(match.captured(1).toInt() - 1);
+        if (file.isEmpty()) continue; // typed by hand
+        if (!images.contains(file)) images << file;
+        text += typed.mid(done, match.capturedStart() - done) + QStringLiteral("[Image #%1]").arg(images.indexOf(file) + 1);
+        done = match.capturedEnd();
+    }
+    text += typed.mid(done);
+    QJsonObject message{{"type", "send"}, {"text", text}, {"images", QJsonArray::fromStringList(images)}};
     if (m_dictated) message.insert("voice", true); // the agent is told that words may be misheard
     send(message);
     m_dictated = false;
     m_input->clear();
     m_commands->hide();
     m_files.clear();
-    showAttachments();
     m_follow = true;
 }
 
@@ -1378,13 +1476,27 @@ void ChatView::receive(const QJsonObject &message) {
     } else if (type == QLatin1String("pick")) {
         pick(message.value("what").toString());
     } else if (type == QLatin1String("draft")) {
-        const QString typed = m_input->toPlainText(), back = message.value("text").toString();
+        const QString typed = m_input->toPlainText(), returned = message.value("text").toString();
+        const QJsonArray images = message.value("images").toArray();
+        const int before = int(m_files.size());
+        for (const QJsonValue &v : images) m_files << v.toString();
+        QString back;
+        QSet<int> named;
+        qsizetype done = 0;
+        for (auto it = imageTag().globalMatch(returned); it.hasNext();) {
+            const auto match = it.next();
+            const int number = match.captured(1).toInt();
+            if (number < 1 || number > images.size()) continue;
+            named.insert(number);
+            back += returned.mid(done, match.capturedStart() - done) + QStringLiteral("[Image #%1]").arg(before + number);
+            done = match.capturedEnd();
+        }
+        back += returned.mid(done);
+        for (int number = 1; number <= images.size(); ++number)
+            if (!named.contains(number)) back.prepend(QStringLiteral("[Image #%1] ").arg(before + number));
         m_input->setPlainText(typed.isEmpty() ? back : typed + QLatin1Char('\n') + back);
         m_input->moveCursor(QTextCursor::End);
         if (message.value("voice").toBool()) m_dictated = true;
-        for (const QJsonValue &v : message.value("images").toArray())
-            if (!m_files.contains(v.toString())) m_files << v.toString();
-        showAttachments();
         focusInput();
     }
 }
@@ -1582,6 +1694,11 @@ void ChatView::showState(const QJsonObject &state) {
     showQueue();
     setRunning(state.value("running").toBool());
     showPullRequest(state.value("pr").toObject()); // after the buttons it has to share the row with
+    QToolButton *refresh = static_cast<PullRequestCard *>(m_pr)->refresh;
+    const bool reading = state.value("prReading").toBool();
+    Busy::set(refresh, reading);
+    refresh->setEnabled(!reading);
+    refresh->setIconSize(reading ? QSize(0, 0) : QSize(14, 14)); // the spinner takes its place
 }
 
 void ChatView::spin() {
@@ -2009,26 +2126,13 @@ void ChatView::addStep(const QString &title) {
 
 void ChatView::attach(const QStringList &files) {
     for (const QString &file : files) {
-        if (isImage(file)) {
+        if (isImage(file)) { // named where the cursor is, so the words around it are about it
             if (!m_files.contains(file)) m_files << file;
+            m_input->insertPlainText(QStringLiteral("[Image #%1] ").arg(m_files.indexOf(file) + 1));
         } else { // any other file is named, for the agent to read
             m_input->insertPlainText(file + QLatin1Char(' '));
         }
     }
-    showAttachments();
-}
-
-void ChatView::showAttachments() {
-    // As Claude Code writes them; each opens its picture.
-    QStringList pictures, names;
-    for (int i = 0; i < m_files.size(); ++i) {
-        pictures << QStringLiteral("<a href=\"%1\" style=\"color: #4c8dff; text-decoration: none\">[Image #%2]</a>").arg(i).arg(i + 1);
-        names << QStringLiteral("#%1 %2").arg(i + 1).arg(QFileInfo(m_files[i]).fileName().toHtmlEscaped());
-    }
-    m_attachments->setText(pictures.join(QStringLiteral("&nbsp; "))
-                           + QStringLiteral("&nbsp;&nbsp; <a href=\"clear\" style=\"color: #4c8dff\">remove</a>"));
-    m_attachments->setToolTip(QStringLiteral("Click to see a picture<br>") + names.join(QStringLiteral("<br>")));
-    m_attachments->setVisible(!m_files.isEmpty());
 }
 
 // The whole picture, over the window; a click or Esc puts it away.
@@ -2211,7 +2315,7 @@ void ChatView::placePullRequest() {
                                              m_project->fontMetrics().horizontalAdvance(m_project->text())));
     const bool inMiddle = m_headerTop->indexOf(m_pr) >= 0;
     const QFontMetrics metrics = m_pr->fontMetrics();
-    const int card = 52 + std::max(metrics.horizontalAdvance(m_prData.value("number").toString() + QLatin1Char(' ')
+    const int card = 76 + std::max(metrics.horizontalAdvance(m_prData.value("number").toString() + QLatin1Char(' ')
                                                              + m_prData.value("title").toString()),
                                    metrics.horizontalAdvance(m_prData.value("line").toString()));
     // In the middle only if little of it would be cut there, with some slack so that dragging a pane's edge
@@ -2391,6 +2495,10 @@ void ChatView::layoutForWidth() {
     const bool narrow = room < 640;
     m_effort->setVisible(!narrow);
     m_model->setVisible(room >= 500);
+    // In a very narrow pane the agent's name is cut short rather than drawn under the buttons beside it.
+    const int most = room < 380 ? qBound(70, room - 210, 240) : 240;
+    m_agent->setMinimumWidth(qMin(70, most)); // the style sheet would hold it at its contents
+    m_agent->setMaximumWidth(most);
     m_optionsButton->setVisible(room >= 420);
     const bool git = !m_state.value("git").toObject().isEmpty(), compact = room < 560;
     for (QPushButton *button : {m_pull, m_commit, m_push}) button->setVisible(git && !compact);
@@ -2464,7 +2572,12 @@ void ChatView::restyle() {
         "QPushButton#prCard { background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.45); "
         "border-radius: 8px; padding: 6px 10px; font-size: 12px; }"
         "QPushButton#prCard:hover { background: rgba(59, 130, 246, 0.16); border-color: #3b82f6; }"
-        "QToolButton#mic { background: transparent; border: 1px solid @edge; border-radius: 16px; padding: 0; }"
+        "QToolButton#mic { background: transparent; border: 1px solid @edge; border-radius: 15px; padding: 0; }"
+        "QToolButton#attach { background: @edge; border: none; border-radius: 15px; padding: 0; }"
+        "QToolButton#attach:hover { background: @hover; }"
+        "QToolButton#options { padding: 5px 4px; }"
+        "QToolButton#prRefresh { background: transparent; border: none; border-radius: 5px; padding: 0; }"
+        "QToolButton#prRefresh:hover { background: @hover; }"
         "QToolButton#mic:hover { border-color: @accent; }"
         "QToolButton#mic[recording=\"true\"] { background: #dc2626; border-color: #dc2626; }"
         "QPushButton#plain, QPushButton#newChat, QPushButton#undoRemove { background: transparent; color: @text; border: 1px solid @edge; border-radius: 7px; padding: 6px 12px; }"

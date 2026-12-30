@@ -99,7 +99,6 @@ private:
     void showEarlier(); // the messages a long session was opened without
     ChatText *text(const QString &body, bool markdown, const char *name);
     void attach(const QStringList &files);
-    void showAttachments();
     void previewImage(const QString &path);
     void showCommands();
     void pick(const QString &what);
@@ -196,7 +195,6 @@ private:
     bool m_dictated = false; // the box holds words that were spoken
     QListWidget *m_commands = nullptr;
     QFrame *m_composer = nullptr;
-    QLabel *m_attachments = nullptr;
     ChatInput *m_input = nullptr;
     ComboBox *m_agent = nullptr;
     ComboBox *m_model = nullptr;

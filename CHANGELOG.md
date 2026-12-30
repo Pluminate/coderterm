@@ -51,8 +51,10 @@ All notable changes to this project will be documented in this file.
 - The pull request's state and failures are shown as coloured badges.
 - **Windows:** Ctrl+V pastes a screenshot into Claude Code and `plumcode`, as Alt+V does.
 - **Windows:** an unchecked box no longer looks checked.
-- **Pasted pictures** are listed above the box as [Image #1]; click one to see it.
+- **Pasted pictures** stand in your text as [Image #1], where you pasted them: click one to see it, backspace removes it.
 - The commit dialog has a **Commit** and a **Commit & Push** button, instead of a push checkbox.
+- The pull request card has a **refresh** button.
+- A tidier row under the chat box, which no longer overlaps in a narrow pane.
 - **Voice input**: a microphone beside Send. The words go into the box to check, or Send sends them.
   It needs a `pluminate-ai` that takes voice.
 - **Usages** takes the whole preview, and the same button or Esc closes it.
