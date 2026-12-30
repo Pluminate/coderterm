@@ -134,6 +134,23 @@ pub unsafe extern "C" fn te_set_term_program(name: *const c_char) {
     if let Some(n) = cstr(name) { set_term_program(n) }
 }
 
+/// What belongs to whoever started the app, not to a new terminal. A program that captures output turns
+/// colors off, and every tab would stay monochrome; a shell profile can still set these for itself.
+fn drop_launcher_env(cmd: &mut CommandBuilder, from_agent: bool) {
+    for name in ["NO_COLOR", "FORCE_COLOR"] {
+        cmd.env_remove(name);
+    }
+    // Started by an agent (an installer run by Claude, say): its tabs are not part of that session,
+    // and its pagers are switched off.
+    if from_agent {
+        for name in ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
+                     "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+                     "CLAUDE_CODE_BRIDGE_SESSION_ID", "CLAUDE_PID", "PAGER", "GIT_PAGER"] {
+            cmd.env_remove(name);
+        }
+    }
+}
+
 pub fn spawn(cwd: &str, cols: u16, rows: u16, on_data: DataCb, on_exit: ExitCb, user: *mut c_void) -> Option<u64> {
     let pair = native_pty_system()
         .openpty(PtySize { rows: rows.max(1), cols: cols.max(1), pixel_width: 0, pixel_height: 0 })
@@ -177,6 +194,7 @@ pub fn spawn(cwd: &str, cols: u16, rows: u16, on_data: DataCb, on_exit: ExitCb, 
     cmd.env("TERM_PROGRAM", term_program());
     cmd.env_remove("TERM_PROGRAM_VERSION");
     cmd.env_remove("TERM_SESSION_ID");
+    drop_launcher_env(&mut cmd, std::env::var_os("CLAUDECODE").is_some());
     let child = pair.slave.spawn_command(cmd).ok()?;
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().ok()?;
@@ -461,6 +479,20 @@ pub extern "C" fn te_pty_has_foreground_process(id: u64) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_terminal_does_not_inherit_the_launchers_switches() {
+        let mut cmd = CommandBuilder::new("sh");
+        for name in ["NO_COLOR", "FORCE_COLOR", "CLAUDECODE", "PAGER", "HOME"] {
+            cmd.env(name, "x");
+        }
+        drop_launcher_env(&mut cmd, false);
+        assert!(cmd.get_env("NO_COLOR").is_none() && cmd.get_env("FORCE_COLOR").is_none());
+        assert!(cmd.get_env("PAGER").is_some()); // your own, unless an agent set it
+        drop_launcher_env(&mut cmd, true);
+        assert!(cmd.get_env("CLAUDECODE").is_none() && cmd.get_env("PAGER").is_none());
+        assert!(cmd.get_env("HOME").is_some());
+    }
 
     #[test]
     fn pty_runs_a_command_and_reports_exit() {
