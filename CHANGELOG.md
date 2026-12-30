@@ -4,7 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ---
 
-## [Unreleased]
+## [1.2.1] - 2026-12-30
+- The terminal engine moved to `engine/`, shared with the Pluminate IDE.
 - pluminate-ai chat: a right pane with the changes, media and activity of the session.
 - pluminate-ai chat: a run of tool calls folds into one line that opens on a click.
 - pluminate-ai chat: search your sessions; closed ones are under History. A × closes an open session or removes one from History (needs an up-to-date pluminate-ai).
