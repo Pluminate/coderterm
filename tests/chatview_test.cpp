@@ -954,6 +954,26 @@ private slots:
         QVERIFY(!code.blockFormat().hasProperty(QTextFormat::BackgroundBrush));
     }
 
+    void theGitButtonsSitUnderTheSessions() {
+        ChatView chat(nullptr, true);
+        chat.resize(1100, 700);
+        chat.show();
+        const QJsonObject state{{"type", "state"}, {"git", QJsonObject{{"folder", "/x"}, {"action", ""}, {"text", ""}}}};
+        chat.receive(state);
+        auto *sidebar = chat.findChild<QWidget *>(QStringLiteral("sidebar"));
+        auto *menu = chat.findChild<QToolButton *>(QString(), Qt::FindChildrenRecursively);
+        for (QToolButton *button : chat.findChildren<QToolButton *>())
+            if (button->accessibleName() == "gitMenu") menu = button;
+        QPushButton *push = nullptr;
+        for (QPushButton *button : chat.findChildren<QPushButton *>())
+            if (button->accessibleName() == "push") push = button;
+        QVERIFY(sidebar && push && push->parentWidget() == sidebar);
+        QTRY_VERIFY(push->isVisible() && menu->isHidden());
+        QVERIFY(push->width() >= push->fontMetrics().horizontalAdvance(push->text()));
+        chat.resize(600, 700); // no room for the sessions: the header's menu stands in
+        QTRY_VERIFY(!push->isVisible() && menu->isVisible());
+    }
+
     void aPastedPictureIsNamedInTheText() {
         QTemporaryDir dir;
         const auto picture = [&dir](const QString &name) {

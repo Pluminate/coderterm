@@ -904,6 +904,24 @@ protected:
                     : part == "Merged" ? purple : plain,
                 false, state || wrong);
         }
+        // Who has commented: a robot and a person, each with its number. All of it or none.
+        const QFontMetrics metrics(this->font());
+        const int bots = pr.value("bots").toInt(), humans = pr.value("humans").toInt(), icon = 14;
+        const QString dot = QStringLiteral("  ·  ");
+        const auto wide = [&](int n) { return n ? icon + 4 + metrics.horizontalAdvance(QString::number(n)) : 0; };
+        const int need = metrics.horizontalAdvance(dot) + wide(bots) + wide(humans) + (bots && humans ? 10 : 0);
+        if ((!bots && !humans) || x + need > right) return;
+        put(dot, plain);
+        const auto count = [&](int n, const char *shape) {
+            if (!n) return;
+            painter.drawPixmap(x, y + (high - icon) / 2, lineIcon(shape, plain.name().toLatin1(), icon));
+            x += icon + 4;
+            put(QString::number(n), plain);
+            x += 10;
+        };
+        count(bots, "<rect x='3.5' y='7' width='13' height='10' rx='2.5'/><path d='M10 7V4M7.5 11v1.5M12.5 11v1.5M1.5 11v2M18.5 11v2'/>"
+                    "<circle cx='10' cy='3' r='1'/>");
+        count(humans, "<circle cx='10' cy='6.5' r='3.5'/><path d='M3.5 17.5c0-3.6 2.9-5.8 6.5-5.8s6.5 2.2 6.5 5.8'/>");
     }
 
 private:
@@ -1088,13 +1106,17 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
         if (url.scheme() == QLatin1String("https") || url.scheme() == QLatin1String("http")) QDesktopServices::openUrl(url);
     });
     top->addWidget(m_pr, 2);
-    const auto gitButton = [header, top](const QString &label, const char *id) {
-        auto *button = new QPushButton(label, header);
+    auto *gitRow = new QHBoxLayout(); // at the foot of the sessions, which leaves the header its room
+    gitRow->setSpacing(6);
+    side->addLayout(gitRow);
+    const auto gitButton = [this, gitRow](const QString &label, const char *id) {
+        auto *button = new QPushButton(label, m_sidebar);
+        button->setProperty("git", true);
         button->setObjectName(QStringLiteral("plain"));
         button->setAccessibleName(QLatin1String(id));
         button->setCursor(Qt::PointingHandCursor);
         button->hide(); // until the program says this is a repository
-        top->addWidget(button);
+        gitRow->addWidget(button);
         return button;
     };
     m_pull = gitButton(QStringLiteral("Pull"), "pull");
@@ -1120,7 +1142,9 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     });
     top->addWidget(m_gitMenu);
     m_paneButton = new QToolButton(header);
-    m_paneButton->setText(QStringLiteral("◫"));
+    m_paneButton->setIcon(QIcon(lineIcon(QByteArrayLiteral("<rect x='2' y='3' width='16' height='14' rx='3'/><path d='M12.5 3v14'/>"),
+                                         QByteArrayLiteral("#8b919c"), 20)));
+    m_paneButton->setIconSize(QSize(20, 20));
     m_paneButton->setToolTip(QStringLiteral("Changes, media and activity"));
     m_paneButton->setAccessibleName(QStringLiteral("pane"));
     connect(m_paneButton, &QToolButton::clicked, this, [this] {
@@ -1808,7 +1832,7 @@ void ChatView::showGit() {
     Busy::set(m_pull, action == QLatin1String("pull"));
     Busy::set(m_commit, action == QLatin1String("commit"));
     Busy::set(m_push, action == QLatin1String("push"));
-    Busy::set(m_gitMenu, !action.isEmpty()); // stands for all three in a narrow header
+    Busy::set(m_gitMenu, !action.isEmpty()); // stands for all three while the sessions are closed
     for (QPushButton *button : {m_pull, m_push}) button->setToolTip(git.value("text").toString());
     layoutForWidth();
 }
@@ -2395,7 +2419,8 @@ void ChatView::placePullRequest() {
     const QFontMetrics metrics = m_pr->fontMetrics();
     const int card = 76 + std::max(metrics.horizontalAdvance(m_prData.value("number").toString() + QLatin1Char(' ')
                                                              + m_prData.value("title").toString()),
-                                   metrics.horizontalAdvance(m_prData.value("line").toString()));
+                                   metrics.horizontalAdvance(m_prData.value("line").toString())
+                                       + (m_prData.contains("bots") ? 90 : 0));
     // In the middle only if little of it would be cut there, with some slack so that dragging a pane's edge
     // does not make it jump to and fro.
     const bool fits = m_header->width() - taken - title >= std::clamp(card, 240, 520) + (inMiddle ? 0 : 40);
@@ -2578,9 +2603,9 @@ void ChatView::layoutForWidth() {
     m_agent->setMinimumWidth(qMin(70, most)); // the style sheet would hold it at its contents
     m_agent->setMaximumWidth(most);
     m_optionsButton->setVisible(room >= 420);
-    const bool git = !m_state.value("git").toObject().isEmpty(), compact = room < 560;
-    for (QPushButton *button : {m_pull, m_commit, m_push}) button->setVisible(git && !compact);
-    m_gitMenu->setVisible(git && compact);
+    const bool git = !m_state.value("git").toObject().isEmpty();
+    for (QPushButton *button : {m_pull, m_commit, m_push}) button->setVisible(git);
+    m_gitMenu->setVisible(git && !sidebar);
     m_hint->setText(narrow ? QStringLiteral("Agents run with no permission checks")
                            : QStringLiteral("Agents run with no permission checks  ·  Shift+Enter for a new line  ·  Esc stops"));
 }
@@ -2645,6 +2670,7 @@ void ChatView::restyle() {
         "#addOption QLabel { color: @text; font-size: 13px; font-weight: 600; }"
         "#addOption QLineEdit, #addOption QPlainTextEdit { background: @compose; border: 1px solid @composeEdge; border-radius: 8px; color: @text; font-size: 13px; padding: 7px 9px; selection-background-color: #2563eb; }"
         "#addOption QLineEdit:focus, #addOption QPlainTextEdit:focus { border-color: @accent; }"
+        "QPushButton#plain[git=\"true\"] { padding: 6px 2px; }"
         "#addOption QPushButton { min-width: 64px; }"
         "#addOption QPushButton#primary:disabled { background: @hover; color: @muted; }"
         "QPushButton#prCard { background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.45); "

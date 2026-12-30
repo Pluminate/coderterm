@@ -141,7 +141,7 @@ private:
     std::optional<bool> m_paneAsked; // unset: open by itself in a wide view
     QPointer<QWidget> m_confirm;      // "Close this chat?", while it is asked
     bool m_sidebarAsked = false;      // opened by hand, so it stays while there is any room
-    QToolButton *m_gitMenu = nullptr; // stands in for the three git buttons in a narrow view
+    QToolButton *m_gitMenu = nullptr; // stands in for the three git buttons while the sessions are closed
     // The run of tool calls still being added to, shown as one line until opened.
     QPointer<QPushButton> m_steps;
     QPointer<QWidget> m_stepLines;
