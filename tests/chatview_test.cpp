@@ -254,6 +254,11 @@ private slots:
         QTRY_VERIFY(block.layout()->lineCount() > 1); // wrapped rather than cut off
         QCOMPARE(block.text(), command);
 
+        QTextCursor selection(block); // copied by hand, a wrapped line is still one line
+        selection.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+        reply->setTextCursor(selection);
+        reply->copy();
+        QCOMPARE(QApplication::clipboard()->text(), command);
         const QRectF r = reply->document()->documentLayout()->blockBoundingRect(block);
         const auto hover = [reply](qreal y) { // QTest::mouseMove moves the real pointer, which need not arrive
             const QPointF at(20, y);
@@ -268,6 +273,36 @@ private slots:
         QCOMPARE(copy->text(), QStringLiteral("Copied"));
         hover(3); // over the sentence above
         QVERIFY(!copy->isVisible());
+    }
+
+    void doubleClickRenamesARowInTheHistory() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        QSignalSpy sent(&chat, &ChatView::sent);
+        const auto session = [](const char *id, bool open) {
+            return QJsonObject{{"id", id}, {"title", id}, {"open", open}, {"running", false}};
+        };
+        QJsonObject state{{"type", "state"}, {"session", "a"}, {"rename", true},
+                          {"sessions", QJsonArray{session("a", true), session("b", false), session("c", false)}}};
+        chat.receive(state);
+        auto *list = chat.findChild<QListWidget *>(QStringLiteral("sessions"));
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, list->visualItemRect(list->item(1)).center());
+        QTRY_COMPARE(list->count(), 4);
+        const QPoint at = list->visualItemRect(list->item(2)).center(); // "b"
+        sent.clear();
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, at);
+        // The answer to that click makes it an open session, which lives above the history.
+        state.insert("session", "b");
+        state.insert("sessions", QJsonArray{session("a", true), session("b", true), session("c", false)});
+        chat.receive(state);
+        QTest::mouseDClick(list->viewport(), Qt::LeftButton, {}, at);
+        QTest::mouseRelease(list->viewport(), Qt::LeftButton, {}, at);
+        auto *editor = chat.findChild<QLineEdit *>(QStringLiteral("rename"));
+        QVERIFY(editor);
+        QCOMPARE(editor->text(), QStringLiteral("b"));
+        QCOMPARE(sent.count(), 1); // opened once, and nothing else was
+        QCOMPARE(sent.takeFirst().at(0).toJsonObject().value("id").toString(), QStringLiteral("b"));
     }
 
     void historySearchAndCross() {

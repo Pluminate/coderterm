@@ -151,6 +151,7 @@ private:
     bool m_historyOpen = false;
     QPointer<QLineEdit> m_rename; // the name being edited
     QString m_renameId, m_renameFrom;
+    QTimer m_hold; // the rows stay put after a click, in case it is the first of two
     QScrollArea *m_scroll = nullptr;
     QVBoxLayout *m_items = nullptr;
     QWidget *m_empty = nullptr;

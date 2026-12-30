@@ -608,6 +608,9 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_sessions->setItemDelegate(new SessionDelegate(m_sessions));
     m_sessions->viewport()->installEventFilter(this); // for the ×
     connect(m_sessions, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) { renameRow(item); });
+    m_hold.setSingleShot(true);
+    m_hold.setInterval(QApplication::doubleClickInterval());
+    connect(&m_hold, &QTimer::timeout, this, [this] { showSessions(); });
     m_sessions->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_sessions, &QListWidget::customContextMenuRequested, this, [this](const QPoint &at) {
         const QListWidgetItem *item = m_sessions->itemAt(at);
@@ -629,6 +632,7 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
             return;
         }
         send({{"type", "open"}, {"id", item->data(Qt::UserRole).toString()}});
+        m_hold.start(); // the answer can move this row out of the history before the second click
         if (!m_rename) focusInput(); // the second release of a double-click must not end the edit
     });
     side->addWidget(m_sessions, 1);
@@ -1026,7 +1030,7 @@ void ChatView::showSessions() {
 
     // States come in bursts, and a rebuild between press and release would lose the click.
     // Nor do the rows move from under a name being edited.
-    const bool changed = rows != m_rows && !(m_rename && m_rename->parentWidget() == m_sessions->viewport());
+    const bool changed = rows != m_rows && !m_hold.isActive() && !(m_rename && m_rename->parentWidget() == m_sessions->viewport());
     const int scrolled = m_sessions->verticalScrollBar()->value();
     if (changed) {
         m_rows = rows;
