@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file.
 ---
 
 ## [Unreleased]
+### Added
+- askagents chat: middle-click to scroll, as in Pluminate: move the mouse up or down from the mark, and middle-click again (or Esc) to stop.
 
 ---
 

@@ -1,4 +1,5 @@
 #include "ChatView.h"
+#include "AutoscrollController.h"
 #include "DiffCounts.h"
 #include "RepoSummary.h"
 #include "Busy.h"
@@ -957,12 +958,55 @@ private:
     const bool &m_dark;
 };
 
+// A middle click anywhere in the chat scrolls the list under it until the next click or Esc. The click may
+// land on a message or a row inside that list, so this watches for it from above them all.
+class MiddleScroll : public QObject {
+public:
+    explicit MiddleScroll(QWidget *chat) : QObject(chat), m_chat(chat) { qApp->installEventFilter(this); }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        const QEvent::Type type = event->type();
+        if (type != QEvent::MouseButtonPress && type != QEvent::MouseButtonDblClick && type != QEvent::MouseButtonRelease) return false;
+        const auto *mouse = static_cast<QMouseEvent *>(event);
+        if (mouse->button() != Qt::MiddleButton) return false;
+        auto *widget = qobject_cast<QWidget *>(watched);
+        if (!widget || (m_active && m_active->isActive())) return false; // the controller takes the click that ends it
+        const bool release = type == QEvent::MouseButtonRelease;
+        if (release && !m_pressed) return false;
+        // The nearest one with something to scroll: a code block that all fits hands it to the conversation.
+        QAbstractScrollArea *area = nullptr;
+        for (QWidget *w = widget; w && w != m_chat && !area; w = w->parentWidget()) {
+            auto *candidate = qobject_cast<QAbstractScrollArea *>(w);
+            if (candidate && candidate->verticalScrollBar()->maximum() > candidate->verticalScrollBar()->minimum()) area = candidate;
+        }
+        if (!area || !m_chat->isAncestorOf(area)) {
+            m_pressed = false;
+            return false;
+        }
+        m_pressed = !release;
+        if (release) {
+            auto *controller = area->findChild<AutoscrollController *>(Qt::FindDirectChildrenOnly);
+            if (!controller) controller = AutoscrollController::attachScrollArea(area);
+            m_active = controller;
+            controller->start(area->viewport()->mapFromGlobal(mouse->globalPosition().toPoint()));
+        }
+        return true;
+    }
+
+private:
+    QWidget *m_chat;
+    QPointer<AutoscrollController> m_active;
+    bool m_pressed = false;
+};
+
 } // namespace
 
 ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(parent), m_socket(socket), m_dark(dark) {
     setObjectName(QStringLiteral("chat"));
     setMinimumWidth(320); // or the side columns would hold it wide, and they could never fold away
     setAttribute(Qt::WA_StyledBackground);
+    new MiddleScroll(this);
 
     auto *root = new QHBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);

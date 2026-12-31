@@ -59,6 +59,7 @@ set(TP_SOURCES
   src/SettingsDialog.cpp src/SettingsDialog.h src/ComboBox.h
   src/ChatHost.cpp src/ChatHost.h
   src/ChatView.cpp src/ChatView.h
+  src/AutoscrollController.cpp src/AutoscrollController.h
   src/MainWindow.cpp src/MainWindow.h
   src/GlobalHotkey.cpp src/GlobalHotkey.h
 )
@@ -116,9 +117,13 @@ endfunction()
 tp_qt_test(terminal_screen_test)
 tp_qt_test(terminalview_test)
 qt_add_executable(chatview_test tests/chatview_test.cpp src/ChatView.cpp src/ChatView.h src/ComboBox.h src/MenuStyle.cpp
-  src/CodeSearch.cpp src/FilePreview.cpp src/FilePreview.h src/PluminateLink.cpp engine/qt/FileLinks.cpp)
+  src/CodeSearch.cpp src/FilePreview.cpp src/FilePreview.h src/PluminateLink.cpp engine/qt/FileLinks.cpp
+  src/AutoscrollController.cpp src/AutoscrollController.h)
 target_include_directories(chatview_test PRIVATE src engine/qt)
 target_link_libraries(chatview_test PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg Qt6::Test)
+if(APPLE)
+  target_link_libraries(chatview_test PRIVATE "-framework CoreFoundation")
+endif()
 add_test(NAME chatview_test COMMAND chatview_test)
 set_tests_properties(chatview_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 qt_add_executable(preview_test tests/preview_test.cpp src/CodeSearch.cpp src/FilePreview.cpp src/FilePreview.h

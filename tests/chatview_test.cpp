@@ -1,6 +1,7 @@
 #include <QScrollBar>
 #include <QToolButton>
 #include <QMessageBox>
+#include "AutoscrollController.h"
 #include "ChatPane.h"
 #include "ChatView.h"
 #include "CheckStyle.h"
@@ -29,6 +30,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QLocalSocket>
+#include <QScrollArea>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalSpy>
@@ -55,6 +58,44 @@ private:
     static QJsonObject delta(const QString &text) { return {{"type", "delta"}, {"text", text}}; }
 
 private slots:
+    void aMiddleClickScrollsUntilTheNextOne() {
+        QLocalSocket socket;
+        ChatView chat(&socket, true);
+        chat.resize(900, 500);
+        chat.show();
+        for (int i = 0; i < 40; ++i)
+            chat.receive({{"type", "item"}, {"item", QJsonObject{{"kind", "assistant"}, {"body", QStringLiteral("Reply %1").arg(i)}}}});
+        QScrollArea *area = nullptr; // the conversation, once it is laid out
+        QTRY_VERIFY([&] {
+            for (QScrollArea *one : chat.findChildren<QScrollArea *>())
+                if (one->verticalScrollBar()->maximum() > 0) area = one;
+            return area != nullptr;
+        }());
+        QScrollBar *bar = area->verticalScrollBar();
+        bar->setValue(bar->maximum() / 2);
+        // On a message, which is a widget of its own inside the conversation.
+        QTextBrowser *message = nullptr;
+        for (QTextBrowser *one : area->findChildren<QTextBrowser *>())
+            if (!one->visibleRegion().isEmpty()) message = one;
+        QVERIFY(message);
+        const QPoint at = message->viewport()->visibleRegion().boundingRect().center();
+        QTest::mouseClick(message->viewport(), Qt::MiddleButton, {}, at);
+        auto *scrolling = area->findChild<AutoscrollController *>();
+        QVERIFY(scrolling && scrolling->isActive());
+
+        const int from = bar->value();
+        const QPointF away = area->viewport()->mapFromGlobal(message->viewport()->mapToGlobal(at)) + QPointF(0, 120);
+        QMouseEvent move(QEvent::MouseMove, away, area->viewport()->mapToGlobal(away), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(area->viewport(), &move);
+        QTRY_VERIFY(bar->value() != from);
+
+        QTest::mouseClick(message->viewport(), Qt::MiddleButton, {}, at);
+        QVERIFY(!scrolling->isActive());
+        const int stopped = bar->value();
+        QTest::qWait(100);
+        QCOMPARE(bar->value(), stopped);
+    }
+
     void enterSendsAndShiftEnterDoesNot() {
         ChatView chat(nullptr, true);
         chat.resize(900, 600);
