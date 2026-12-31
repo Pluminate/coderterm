@@ -1,5 +1,5 @@
 #pragma once
-// Terminal engine, part of PlumTerm: change it only from the PlumTerm repository.
+// Terminal engine, part of CoderTerm: change it only from the CoderTerm repository.
 #include <cstdint>
 #include <functional>
 #include <QIcon>
@@ -38,7 +38,7 @@ public:
 
     // Spawn the shell in `cwd` (empty = home). The PTY is created as soon as the widget has a usable size.
     void start(const QString &cwd = {});
-    // Text typed into the shell right after it starts (used for `plumterm -e cmd`).
+    // Text typed into the shell right after it starts (used for `coderterm -e cmd`).
     void setStartupInput(const QByteArray &b);  // sent now if the shell has already spawned
     // Re-open an AI CLI session saved by aiRestoreCommand(). Call before the PTY has spawned.
     void restoreAiSession(const QString &command);
@@ -189,7 +189,7 @@ private:
     bool m_alwaysAlternateScroll = false;
     QStringList m_linkDirs;
     FileLink m_hoveredLink;
-    QString m_tempTag = QStringLiteral("plumterm");
+    QString m_tempTag = QStringLiteral("coderterm");
 
     int m_scrollOffset = 0;  // 0 = live; >0 = lines scrolled back
     qreal m_wheelCarry = 0.0;

@@ -104,7 +104,7 @@ bool registerHotkey(const GlobalHotkey::Spec &spec, QString *error) {
         if (error) {
             *error = QStringLiteral(
                 "Wayland doesn't let apps register global hotkeys. Add a custom shortcut in your "
-                "desktop's keyboard settings that runs:  plumterm --toggle");
+                "desktop's keyboard settings that runs:  coderterm --toggle");
         }
         return false;
     }

@@ -1,10 +1,10 @@
 [package]
-name = "plumterm-core"
+name = "coderterm-core"
 version = "0.1.0"
 edition = "2021"
 
 [lib]
-name = "plumterm_core"
+name = "coderterm_core"
 path = "src/lib.rs"
 crate-type = ["staticlib", "rlib"]
 

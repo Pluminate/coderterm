@@ -31,7 +31,7 @@ class ChatText;
 class ChatPane;
 class FilePreview;
 
-// pluminate-ai's chat drawn with widgets: its sessions, the transcript, and a box to type in. The
+// askagents's chat drawn with widgets: its sessions, the transcript, and a box to type in. The
 // program stays in the pane's terminal underneath and says what to show (see its cli/NativeChat.h).
 class ChatView : public QWidget {
     Q_OBJECT

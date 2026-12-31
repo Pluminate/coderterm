@@ -128,7 +128,7 @@ void CrashReport::install(const QString &folder, int beatMs, int misses) {
     lock = std::make_unique<QLockFile>(path + QStringLiteral(".lock"));
     lock->setStaleLockTime(0);
     if (!lock->tryLock()) return;
-    const QByteArray header = QStringLiteral("PlumTerm %1, %2 (%3), Qt %4\n")
+    const QByteArray header = QStringLiteral("CoderTerm %1, %2 (%3), Qt %4\n")
                                   .arg(QCoreApplication::applicationVersion(), QSysInfo::prettyProductName(),
                                        QSysInfo::currentCpuArchitecture(), QLatin1String(qVersion())).toUtf8();
     qstrncpy(g_header, header.constData(), sizeof g_header);
@@ -194,20 +194,20 @@ QString CrashReport::scrubbed(QString report) {
 }
 
 QUrl CrashReport::issueUrl(const QString &report) {
-    const QString title = report.contains(QStringLiteral("Crashed:")) ? QStringLiteral("PlumTerm crashed")
-                                                                     : QStringLiteral("PlumTerm stopped responding");
+    const QString title = report.contains(QStringLiteral("Crashed:")) ? QStringLiteral("CoderTerm crashed")
+                                                                     : QStringLiteral("CoderTerm stopped responding");
     // A browser takes only so long an address.
     const QString body = QStringLiteral("What I was doing:\n\n\n```\n%1\n```\n").arg(report.left(4000));
-    return QUrl::fromEncoded("https://github.com/Pluminate/plumterm/issues/new?title=" + QUrl::toPercentEncoding(title)
+    return QUrl::fromEncoded("https://github.com/Pluminate/coderterm/issues/new?title=" + QUrl::toPercentEncoding(title)
                              + "&body=" + QUrl::toPercentEncoding(body));
 }
 
 void CrashReport::offer(const QString &folder, QWidget *parent) {
     const QString report = scrubbed(collect(folder));
     if (report.isEmpty()) return;
-    auto *box = new QMessageBox(QMessageBox::Warning, QStringLiteral("PlumTerm"),
-                                report.contains(QStringLiteral("Crashed:")) ? QStringLiteral("PlumTerm closed unexpectedly last time.")
-                                                                            : QStringLiteral("PlumTerm stopped responding last time."),
+    auto *box = new QMessageBox(QMessageBox::Warning, QStringLiteral("CoderTerm"),
+                                report.contains(QStringLiteral("Crashed:")) ? QStringLiteral("CoderTerm closed unexpectedly last time.")
+                                                                            : QStringLiteral("CoderTerm stopped responding last time."),
                                 QMessageBox::NoButton, parent);
     box->setAttribute(Qt::WA_DeleteOnClose);
     box->setInformativeText(QStringLiteral("Report it on GitHub? The page opens in your browser with the details below. "

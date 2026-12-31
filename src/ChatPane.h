@@ -264,7 +264,7 @@ public:
     }
 
     QListWidget *trace() const { return m_activity; }
-    static bool &newestFirst() { // one choice for every chat while PlumTerm runs
+    static bool &newestFirst() { // one choice for every chat while CoderTerm runs
         static bool newest = true;
         return newest;
     }

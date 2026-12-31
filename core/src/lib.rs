@@ -1,5 +1,5 @@
-//! PlumTerm core: Rust logic exposed to the Qt shell through a C ABI
-//! (see `../plumterm_core.h`). Core never references Qt.
+//! CoderTerm core: Rust logic exposed to the Qt shell through a C ABI
+//! (see `../coderterm_core.h`). Core never references Qt.
 
 pub mod ai;
 pub mod aisession;

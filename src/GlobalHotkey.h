@@ -6,8 +6,8 @@
 class QLocalServer;
 class QWidget;
 
-// A single system-wide hotkey that toggles PlumTerm's windows, plus a local
-// IPC channel so `plumterm --toggle` can do the same (for Wayland, where apps
+// A single system-wide hotkey that toggles CoderTerm's windows, plus a local
+// IPC channel so `coderterm --toggle` can do the same (for Wayland, where apps
 // can't grab keys globally and the user binds the command in their desktop).
 //
 // Backends: Carbon RegisterEventHotKey on macOS, XGrabKey on X11, none elsewhere.
@@ -32,16 +32,16 @@ public:
 
     static bool parse(const QString &text, Spec *out, QString *error);
 
-    // Show+focus PlumTerm if it's hidden or in the background, otherwise hide it.
+    // Show+focus CoderTerm if it's hidden or in the background, otherwise hide it.
     static void toggleWindows();
 
-    // IPC for `plumterm --toggle`.
+    // IPC for `coderterm --toggle`.
     static bool sendToggleToRunningInstance();
     static bool sendChatToRunningInstance(const QString &dir, const QString &session);
     void startToggleServer();
 
 signals:
-    // pluminate-ai in another terminal asked for its chat to be opened here.
+    // askagents in another terminal asked for its chat to be opened here.
     void chatRequested(const QString &dir, const QString &session);
     void activated();
 

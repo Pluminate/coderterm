@@ -1,5 +1,5 @@
 #!/bin/bash
-# PlumTerm: build a release and install it for the current user (macOS, Linux, Windows).
+# CoderTerm: build a release and install it for the current user (macOS, Linux, Windows).
 #
 #   ./install-local.sh                clean build and install, then open it
 #   ./install-local.sh --incremental  reuse existing build/ for a faster incremental build
@@ -8,10 +8,10 @@
 #   ./install-local.sh --dest DIR     install somewhere else
 #   ./install-local.sh -y, --yes      auto-install missing build requirements without prompting
 #
-# macOS:   bundles Qt into /Applications/PlumTerm.app (default; ad-hoc signed, not notarized).
-# Linux:   installs to ~/.local/lib/plumterm with a launcher symlink in ~/.local/bin and a desktop entry
+# macOS:   bundles Qt into /Applications/CoderTerm.app (default; ad-hoc signed, not notarized).
+# Linux:   installs to ~/.local/lib/coderterm with a launcher symlink in ~/.local/bin and a desktop entry
 #          (--dest is the prefix, default ~/.local). Uses the system Qt 6, so keep it installed.
-# Windows: from Git Bash/MSYS2, builds with MSVC/Ninja and bundles Qt into %LOCALAPPDATA%\PlumTerm.
+# Windows: from Git Bash/MSYS2, builds with MSVC/Ninja and bundles Qt into %LOCALAPPDATA%\CoderTerm.
 #
 # Missing requirements (Qt 6, CMake, Ninja, X11 headers, Rust/cargo) are installed on confirmation
 # (or automatically with --yes).
@@ -20,7 +20,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_DIR="$ROOT/build"
-APP_NAME="PlumTerm.app"
+APP_NAME="CoderTerm.app"
 
 DEST_DIR=""
 BUILD=1
@@ -164,7 +164,7 @@ pt_ensure_macos_requirements() {
 
 pt_install_linux() {
   local prefix="${DEST_DIR:-$HOME/.local}" lib bin
-  lib="$prefix/lib/plumterm"; bin="$prefix/bin"
+  lib="$prefix/lib/coderterm"; bin="$prefix/bin"
   if [ "$BUILD" = 1 ]; then
     pt_ensure_linux_requirements
     local qt="${QT_PREFIX:-${CMAKE_PREFIX_PATH:-}}"
@@ -184,15 +184,15 @@ pt_install_linux() {
              echo "or point QT_PREFIX at a Qt 6 install (e.g. ~/Qt/6.x/gcc_64)." >&2; exit 1; }
     fi
     echo "==> Building (Rust core + Qt app)"
-    cmake --build "$BUILD_DIR" --target plumterm
+    cmake --build "$BUILD_DIR" --target coderterm
   fi
-  [ -x "$BUILD_DIR/plumterm" ] || { echo "error: $BUILD_DIR/plumterm not found." >&2; exit 1; }
+  [ -x "$BUILD_DIR/coderterm" ] || { echo "error: $BUILD_DIR/coderterm not found." >&2; exit 1; }
 
   echo "==> Installing to $lib"
   rm -rf "$lib"; mkdir -p "$lib" "$bin"
-  install -m 755 "$BUILD_DIR/plumterm" "$lib/plumterm"
-  install -m 644 "$ROOT/packaging/plumterm-512.png" "$lib/icon.png"
-  ln -sf "$lib/plumterm" "$bin/plumterm"
+  install -m 755 "$BUILD_DIR/coderterm" "$lib/coderterm"
+  install -m 644 "$ROOT/packaging/coderterm-512.png" "$lib/icon.png"
+  ln -sf "$lib/coderterm" "$bin/coderterm"
 
   # Register with the desktop: icons, menu entry (shows up in the app launcher, can be pinned), refresh caches.
   local xdg_data="$prefix/share"
@@ -202,44 +202,44 @@ pt_install_linux() {
   [ -f "$xdg_data/icons/hicolor/index.theme" ] || [ ! -f /usr/share/icons/hicolor/index.theme ] || cp /usr/share/icons/hicolor/index.theme "$xdg_data/icons/hicolor/index.theme"
   local sz
   for sz in 48 64 128 256 512; do
-    if [ -f "$ROOT/packaging/plumterm-${sz}.png" ]; then
+    if [ -f "$ROOT/packaging/coderterm-${sz}.png" ]; then
       mkdir -p "$xdg_data/icons/hicolor/${sz}x${sz}/apps"
-      install -m 644 "$ROOT/packaging/plumterm-${sz}.png" "$xdg_data/icons/hicolor/${sz}x${sz}/apps/plumterm.png"
+      install -m 644 "$ROOT/packaging/coderterm-${sz}.png" "$xdg_data/icons/hicolor/${sz}x${sz}/apps/coderterm.png"
     fi
   done
-  cat > "$apps/plumterm.desktop" <<DESKTOP
+  cat > "$apps/coderterm.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=PlumTerm
+Name=CoderTerm
 GenericName=Terminal Emulator
 Comment=Modern, tabbed terminal emulator
-Exec=$lib/plumterm
+Exec=$lib/coderterm
 Icon=$lib/icon.png
 Terminal=false
 Categories=System;TerminalEmulator;Utility;
 Keywords=terminal;shell;console;command;
 X-ExecArg=-e
-StartupWMClass=plumterm
+StartupWMClass=coderterm
 StartupNotify=true
 DESKTOP
-  chmod 755 "$apps/plumterm.desktop"
-  command -v gio >/dev/null 2>&1 && gio set "$apps/plumterm.desktop" metadata::trusted true 2>/dev/null || true
+  chmod 755 "$apps/coderterm.desktop"
+  command -v gio >/dev/null 2>&1 && gio set "$apps/coderterm.desktop" metadata::trusted true 2>/dev/null || true
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" 2>/dev/null || true
   command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -q -t "$xdg_data/icons/hicolor" 2>/dev/null || true
   command -v kbuildsycoca6 >/dev/null 2>&1 && kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
   command -v kbuildsycoca5 >/dev/null 2>&1 && kbuildsycoca5 --noincremental >/dev/null 2>&1 || true
 
-  echo "✅ PlumTerm installed: $bin/plumterm"
-  echo "   Desktop entry: $apps/plumterm.desktop"
-  echo "   To make it the default terminal: $ROOT/packaging/set-default-terminal.sh $lib/plumterm"
-  case ":$PATH:" in *":$bin:"*) ;; *) echo "note: add $bin to your PATH to run 'plumterm'." ;; esac
+  echo "✅ CoderTerm installed: $bin/coderterm"
+  echo "   Desktop entry: $apps/coderterm.desktop"
+  echo "   To make it the default terminal: $ROOT/packaging/set-default-terminal.sh $lib/coderterm"
+  case ":$PATH:" in *":$bin:"*) ;; *) echo "note: add $bin to your PATH to run 'coderterm'." ;; esac
   if [ "$OPEN" = 1 ]; then
     if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ -S /tmp/.X11-unix/X0 ]; then
       export DISPLAY=":0"
     fi
     if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
-      echo "==> Starting PlumTerm"
-      nohup "$lib/plumterm" </dev/null >/dev/null 2>&1 &
+      echo "==> Starting CoderTerm"
+      nohup "$lib/coderterm" </dev/null >/dev/null 2>&1 &
     fi
   fi
 }
@@ -260,7 +260,7 @@ pt_install_macos() {
       cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release ${qt_prefix:+-DCMAKE_PREFIX_PATH="$qt_prefix"}
     fi
     echo "==> Building (Rust core + Qt app)"
-    cmake --build "$BUILD_DIR" --target plumterm
+    cmake --build "$BUILD_DIR" --target coderterm
   fi
 
   local stage="$BUILD_DIR/bundle"
@@ -282,14 +282,14 @@ pt_install_macos() {
   $sudo_cmd cp -R "$app" "$dest/$APP_NAME"
   $sudo_cmd xattr -cr "$dest/$APP_NAME" 2>/dev/null || true
 
-  echo "✅ PlumTerm installed in $dest/$APP_NAME"
+  echo "✅ CoderTerm installed in $dest/$APP_NAME"
   [ "$OPEN" = 1 ] && open "$dest/$APP_NAME"
   return 0
 }
 
 pt_install_windows() {
   # Windows via Git Bash/MSYS2. Set QT_DIR or QT_PREFIX to your Qt prefix (e.g. C:/Qt/6.7.0/msvc2019_64).
-  local dest="${DEST_DIR:-${LOCALAPPDATA:-$HOME/AppData/Local}/PlumTerm}"
+  local dest="${DEST_DIR:-${LOCALAPPDATA:-$HOME/AppData/Local}/CoderTerm}"
   local qt_dir="${QT_DIR:-${QT_PREFIX:-${CMAKE_PREFIX_PATH:-}}}"
 
   if [ "$BUILD" = 1 ]; then
@@ -351,27 +351,27 @@ pt_install_windows() {
       cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$qt_dir"
     fi
     echo "==> Building (Rust core + Qt app)"
-    cmake --build "$BUILD_DIR" --target plumterm
+    cmake --build "$BUILD_DIR" --target coderterm
   fi
 
-  local bin="$BUILD_DIR/plumterm.exe"
+  local bin="$BUILD_DIR/coderterm.exe"
   [ -f "$bin" ] || { echo "error: $bin not found." >&2; exit 1; }
   mkdir -p "$dest"
-  cp "$bin" "$dest/plumterm.exe"
+  cp "$bin" "$dest/coderterm.exe"
   if [ -n "$qt_dir" ] && [ -x "$qt_dir/bin/windeployqt.exe" ]; then
     echo "==> Bundling Qt libraries with windeployqt..."
-    "$qt_dir/bin/windeployqt.exe" "$dest/plumterm.exe" >/dev/null 2>&1 || echo "warning: windeployqt failed; DLLs not bundled." >&2
+    "$qt_dir/bin/windeployqt.exe" "$dest/coderterm.exe" >/dev/null 2>&1 || echo "warning: windeployqt failed; DLLs not bundled." >&2
   fi
   local dest_win workdir_win ico_win pkg_win shortcut_win
-  dest_win="$(cygpath -w "$dest/plumterm.exe")"
+  dest_win="$(cygpath -w "$dest/coderterm.exe")"
   workdir_win="$(cygpath -w "$dest")"
-  ico_win="$(cygpath -w "$dest/plumterm.ico")"
+  ico_win="$(cygpath -w "$dest/coderterm.ico")"
   pkg_win="$(cygpath -w "$ROOT/packaging")"
-  shortcut_win="$(cygpath -w "${APPDATA:-$HOME/AppData/Roaming}/Microsoft/Windows/Start Menu/Programs/PlumTerm.lnk")"
+  shortcut_win="$(cygpath -w "${APPDATA:-$HOME/AppData/Roaming}/Microsoft/Windows/Start Menu/Programs/CoderTerm.lnk")"
   powershell.exe -NoProfile -Command "
     \$sizes = @(48, 64, 128, 256);
     \$pngs = foreach (\$sz in \$sizes) {
-      \$p = Join-Path '$pkg_win' \"plumterm-\$sz.png\";
+      \$p = Join-Path '$pkg_win' \"coderterm-\$sz.png\";
       if (Test-Path \$p) { ,@(\$sz, [IO.File]::ReadAllBytes(\$p)) }
     };
     if (\$pngs.Count -gt 0) {
@@ -398,7 +398,7 @@ pt_install_windows() {
   " >/dev/null 2>&1 \
     && echo "==> Registered Start Menu shortcut: $shortcut_win" \
     || echo "warning: could not create Start Menu shortcut." >&2
-  echo "✅ PlumTerm installed: $dest/plumterm.exe"
+  echo "✅ CoderTerm installed: $dest/coderterm.exe"
   if [ "$OPEN" = 1 ]; then
     powershell.exe -NoProfile -Command "Start-Process '$dest_win'" >/dev/null 2>&1 || true
   fi

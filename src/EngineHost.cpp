@@ -1,4 +1,4 @@
-// Connects the terminal engine to PlumTerm. Compiled into the app and into the tests that show a TerminalView.
+// Connects the terminal engine to CoderTerm. Compiled into the app and into the tests that show a TerminalView.
 #include <QMenu>
 #include <cstring>
 
@@ -17,7 +17,7 @@ QIcon menuIcon(const char *name, bool dark) {
 }
 
 const bool connected = [] {
-    te_set_term_program("PlumTerm");
+    te_set_term_program("CoderTerm");
     TerminalView::setHost({[](QMenu *menu, bool dark) { MenuStyle::apply(menu, dark); }, menuIcon,
                            CoreBridge::ptyAiRestoreCommand, CoreBridge::lastShellCommand, CoreBridge::suggestionHistory});
     return true;

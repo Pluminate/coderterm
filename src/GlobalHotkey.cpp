@@ -12,7 +12,7 @@ namespace {
 QString serverName() {
     QString user = qEnvironmentVariable("USER");
     if (user.isEmpty()) user = qEnvironmentVariable("USERNAME");
-    return QStringLiteral("plumterm-toggle-") + user;
+    return QStringLiteral("coderterm-toggle-") + user;
 }
 
 QPointer<QWidget> s_lastActive;

@@ -1,5 +1,5 @@
 // Fallback for platforms without a native backend (Windows, Linux built
-// without libX11). `plumterm --toggle` still works through the IPC server.
+// without libX11). `coderterm --toggle` still works through the IPC server.
 #include "GlobalHotkey.h"
 #include <QGuiApplication>
 #include <QWidget>
@@ -8,7 +8,7 @@ namespace GlobalHotkeyNative {
 
 bool registerHotkey(const GlobalHotkey::Spec &, QString *error) {
     if (error) {
-        *error = QStringLiteral("Global hotkeys aren't supported in this build. Bind a system shortcut to:  plumterm --toggle");
+        *error = QStringLiteral("Global hotkeys aren't supported in this build. Bind a system shortcut to:  coderterm --toggle");
     }
     return false;
 }

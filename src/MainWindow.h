@@ -12,7 +12,7 @@ class TerminalPane;
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
-    // A new tab on the folder, with pluminate-ai's chat in it (resuming the session, if one is named).
+    // A new tab on the folder, with askagents's chat in it (resuming the session, if one is named).
     void openChatTab(const QString &dir, const QString &session = {});
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow() override;
@@ -32,7 +32,7 @@ public:
     void rerunLastCommand();
     void openSettings();
     bool restoreSession();
-    // Linux: show a dismissible banner offering to make PlumTerm the default terminal.
+    // Linux: show a dismissible banner offering to make CoderTerm the default terminal.
     void showDefaultTerminalBannerIfNeeded();
     void saveSession();
     // Periodically persist the session so a kill/reboot (no closeEvent) doesn't lose it.

@@ -6,17 +6,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 ### Added
-- pluminate-ai chat: the pull request in the header says how many comments it has, and how many of them by bots (robot) and people (figure),, where there is room (needs an up-to-date pluminate-ai).
-- pluminate-ai chat: right-click a session to **Close** it, or **Remove from history** one listed there, with **Undo remove** under the list for half a minute, counted down by a small pie.
-- pluminate-ai chat: a download button on each picture in **Media** saves a copy to Downloads.
+- askagents chat: the pull request in the header says how many comments it has, and how many of them by bots (robot) and people (figure),, where there is room (needs an up-to-date askagents).
+- askagents chat: right-click a session to **Close** it, or **Remove from history** one listed there, with **Undo remove** under the list for half a minute, counted down by a small pie.
+- askagents chat: a download button on each picture in **Media** saves a copy to Downloads.
 ### Changed
-- pluminate-ai chat: **Pull**, **Commit** and **Push** are at the foot of the session list, and the button for the right pane is a larger icon.
-- pluminate-ai chat: **Add option** looks like the rest of the chat, and its instructions box can be seen.
-- pluminate-ai chat: the right pane is open from the start in a wide window, just wide enough for its tab names, and never narrower. A width you dragged is kept.
-- pluminate-ai chat: the large "From …" and "You sent" labels on those pictures are now a small arrow (down or up); hover for who.
-- pluminate-ai chat: the box you type in stands out more from the background, above all in dark mode.
+- askagents chat: **Pull**, **Commit** and **Push** are at the foot of the session list, and the button for the right pane is a larger icon.
+- askagents chat: **Add option** looks like the rest of the chat, and its instructions box can be seen.
+- askagents chat: the right pane is open from the start in a wide window, just wide enough for its tab names, and never narrower. A width you dragged is kept.
+- askagents chat: the large "From …" and "You sent" labels on those pictures are now a small arrow (down or up); hover for who.
+- askagents chat: the box you type in stands out more from the background, above all in dark mode.
 ### Added
-- pluminate-ai chat: the agent is told when a message was dictated, so it reads misheard words as such (needs an up-to-date pluminate-ai).
+- askagents chat: the agent is told when a message was dictated, so it reads misheard words as such (needs an up-to-date askagents).
 - Without Oh My Zsh: as you type, the rest of an earlier command is offered in gray, and → or End takes it.
 - Without your own completion setup: Tab opens a menu in zsh and PowerShell. **Settings** turns both off.
 

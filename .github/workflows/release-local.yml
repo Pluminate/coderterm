@@ -1,5 +1,5 @@
 # Tag-triggered release on the self-hosted runner on the maintainer's Mac (no GitHub-hosted minutes).
-# It only calls the shared release tooling in the Pluminate repo (release-local/release.sh plumterm ...), which builds
+# It only calls the shared release tooling in the Pluminate repo (release-local/release.sh coderterm ...), which builds
 #   .dmg (arm64 + Intel) on the Mac and .deb on the Linux box, then publishes them to this repo's GitHub release.
 # Manual only: a pushed tag is released by release.yml. Manual runs default to a build without publishing.
 name: Release (local runner)
@@ -15,7 +15,7 @@ concurrency: release-local
 
 jobs:
   release:
-    runs-on: plumterm-release
+    runs-on: coderterm-release
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
@@ -33,4 +33,4 @@ jobs:
           V="$INPUT_VERSION"; ARGS=()
           [ -z "$INPUT_ONLY" ] || ARGS+=(--only "$INPUT_ONLY")
           [ "$INPUT_PUBLISH" != true ] || ARGS+=(--publish)
-          "$TOOLS" plumterm "$V" --repo "$GITHUB_WORKSPACE" ${ARGS[@]+"${ARGS[@]}"}
+          "$TOOLS" coderterm "$V" --repo "$GITHUB_WORKSPACE" ${ARGS[@]+"${ARGS[@]}"}

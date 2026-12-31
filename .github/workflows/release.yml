@@ -29,11 +29,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build .deb
         run: |
-          export PLUMTERM_VERSION="${GITHUB_REF_NAME#v}"
-          [ "$GITHUB_REF_TYPE" = tag ] || PLUMTERM_VERSION=0.0.0
-          export PLUMTERM_VERSION
+          export CODERTERM_VERSION="${GITHUB_REF_NAME#v}"
+          [ "$GITHUB_REF_TYPE" = tag ] || CODERTERM_VERSION=0.0.0
+          export CODERTERM_VERSION
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
-          cmake --build build --target plumterm
+          cmake --build build --target coderterm
           cpack --config build/CPackConfig.cmake -B dist
       - uses: actions/upload-artifact@v4
         with:
@@ -82,14 +82,14 @@ jobs:
           [ "$GITHUB_REF_TYPE" = tag ] || VERSION=0.0.0
           export QT_DIR="$(brew --prefix qt)"
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_DIR"
-          cmake --build build --target plumterm
+          cmake --build build --target coderterm
           mkdir -p stage dist
           packaging/macos-bundle.sh build stage "$VERSION"
           ln -s /Applications stage/Applications
-          DMG="dist/PlumTerm-${VERSION}-$(uname -m).dmg"
+          DMG="dist/CoderTerm-${VERSION}-$(uname -m).dmg"
           # hdiutil intermittently fails with "Resource busy" on CI runners; retry.
           for i in 1 2 3 4 5; do
-            hdiutil create -volname PlumTerm -srcfolder stage -ov -format UDZO "$DMG" && break
+            hdiutil create -volname CoderTerm -srcfolder stage -ov -format UDZO "$DMG" && break
             [ "$i" = 5 ] && exit 1
             echo "hdiutil failed (attempt $i), retrying in 15s"; sleep 15
           done
@@ -139,16 +139,16 @@ jobs:
         shell: pwsh
         run: |
           $version = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME -replace '^v' } else { "0.0.0" }
-          $env:PLUMTERM_VERSION = $version
+          $env:CODERTERM_VERSION = $version
           cmake -S . -B build -A x64
           if ($LASTEXITCODE) { throw "configure failed" }
-          cmake --build build --config Release --target plumterm --parallel
+          cmake --build build --config Release --target coderterm --parallel
           if ($LASTEXITCODE) { throw "build failed" }
-          New-Item -ItemType Directory stage\PlumTerm, dist | Out-Null
-          Copy-Item build\Release\plumterm.exe stage\PlumTerm
-          & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --release --no-translations stage\PlumTerm\plumterm.exe
+          New-Item -ItemType Directory stage\CoderTerm, dist | Out-Null
+          Copy-Item build\Release\coderterm.exe stage\CoderTerm
+          & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --release --no-translations stage\CoderTerm\coderterm.exe
           if ($LASTEXITCODE) { throw "windeployqt failed" }
-          Compress-Archive -Path stage\PlumTerm -DestinationPath "dist\PlumTerm-$version-windows-x64.zip"
+          Compress-Archive -Path stage\CoderTerm -DestinationPath "dist\CoderTerm-$version-windows-x64.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64

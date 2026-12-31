@@ -187,7 +187,7 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
     shortcutsLayout->addRow(makeLabel(QStringLiteral("Global Hotkey:"), shortcutsBox), m_hotkeyEdit);
 
     auto *hotkeyHint = new QLabel(QStringLiteral(
-        "Shows/hides PlumTerm from any app. Takes priority over in-app shortcuts "
+        "Shows/hides CoderTerm from any app. Takes priority over in-app shortcuts "
         "(e.g. Cmd+3 would stop switching to tab 3). Leave empty to disable."), shortcutsBox);
     hotkeyHint->setWordWrap(true);
     hotkeyHint->setStyleSheet(QStringLiteral("color: #64748b; font-size: 11px;"));

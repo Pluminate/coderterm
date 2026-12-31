@@ -35,7 +35,7 @@ TerminalPane::TerminalPane(const QString &cwd, QWidget *parent)
     layout->setSpacing(0);
 
     m_view = new TerminalView(true, this);
-    m_view->setBackground(QColor(0x00, 0x00, 0x00)); // pitch black background like PlumTerm
+    m_view->setBackground(QColor(0x00, 0x00, 0x00)); // pitch black background like CoderTerm
 
     m_header = new PaneHeader(m_view, this);
     layout->addWidget(m_header);
@@ -102,8 +102,8 @@ TerminalPane::TerminalPane(const QString &cwd, QWidget *parent)
     connect(m_taskBar, &TaskBar::runTaskRequested, this, &TerminalPane::runBackgroundTask);
 
     if (const QString server = ChatHost::instance()->serverName(); !server.isEmpty()) {
-        m_view->setSpawnEnvironment({{"PLUMTERM_CHAT", server.toUtf8()},
-                                     {"PLUMTERM_PANE", ChatHost::instance()->add(this).toUtf8()}});
+        m_view->setSpawnEnvironment({{"CODERTERM_CHAT", server.toUtf8()},
+                                     {"CODERTERM_PANE", ChatHost::instance()->add(this).toUtf8()}});
     }
     m_view->start(cwd);
 }
@@ -112,7 +112,7 @@ QString TerminalPane::currentDirectory() const {
     return m_view ? m_view->currentDirectory() : QString();
 }
 
-// PlumTerm's own suggestions and completion stand in for Oh My Zsh; with it installed, the shell is left to it.
+// CoderTerm's own suggestions and completion stand in for Oh My Zsh; with it installed, the shell is left to it.
 static bool suggestCommands() {
     return CoreBridge::settings().toObject().value(QStringLiteral("shellSuggestions")).toBool(true)
         && !QDir(QDir::homePath() + QStringLiteral("/.oh-my-zsh")).exists();
@@ -179,7 +179,7 @@ QWidget *TerminalPane::makeShell(const QString &directory, QWidget *parent) {
     shell->setBackground(m_dark ? QColor(0x00, 0x00, 0x00) : QColor());
     shell->setDark(m_dark);
     shell->setTermFont(m_view->termFont());
-    shell->setSpawnEnvironment({{"PLUMTERM_NO_AI", "1"}}); // pluminate-ai won't start a chat inside this one
+    shell->setSpawnEnvironment({{"CODERTERM_NO_AI", "1"}}); // askagents won't start a chat inside this one
     shell->setSuggestions(suggestCommands());
     shell->enableCodeNavigation();
     connect(shell, &TerminalView::activated, this, [this] { emit activated(this); });

@@ -1,9 +1,9 @@
 #!/bin/bash
-# Make PlumTerm the default terminal on Ubuntu/Debian (GNOME, KDE, xdg-terminal-exec).
-#   packaging/set-default-terminal.sh [path-to-plumterm]
+# Make CoderTerm the default terminal on Ubuntu/Debian (GNOME, KDE, xdg-terminal-exec).
+#   packaging/set-default-terminal.sh [path-to-coderterm]
 set -euo pipefail
-BIN="${1:-$(command -v plumterm || true)}"
-[ -x "$BIN" ] || { echo "error: plumterm binary not found; pass its path." >&2; exit 1; }
+BIN="${1:-$(command -v coderterm || true)}"
+[ -x "$BIN" ] || { echo "error: coderterm binary not found; pass its path." >&2; exit 1; }
 BIN="$(readlink -f "$BIN")"
 
 echo "==> x-terminal-emulator alternative (needs sudo)"
@@ -20,6 +20,6 @@ fi
 # xdg-terminal-exec spec (used by newer GNOME/KDE/Nautilus)
 echo "==> xdg-terminals.list"
 mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}"
-printf 'plumterm.desktop\n' > "${XDG_CONFIG_HOME:-$HOME/.config}/xdg-terminals.list"
+printf 'coderterm.desktop\n' > "${XDG_CONFIG_HOME:-$HOME/.config}/xdg-terminals.list"
 
-echo "Done. PlumTerm is now the default terminal."
+echo "Done. CoderTerm is now the default terminal."

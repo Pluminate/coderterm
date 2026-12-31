@@ -715,7 +715,7 @@ private slots:
         v.pasteClipboard();
         v.sendInput("\r");
 
-        static const QRegularExpression re(QStringLiteral("IMG=(/[^\\s]+plumterm-paste-[^\\s]+\\.png)"));
+        static const QRegularExpression re(QStringLiteral("IMG=(/[^\\s]+coderterm-paste-[^\\s]+\\.png)"));
         QString pastedPath;
         QTRY_VERIFY_WITH_TIMEOUT(([&] {
             const auto m = re.match(screenText(v));

@@ -1,5 +1,5 @@
 #pragma once
-// Terminal engine, part of PlumTerm: change it only from the PlumTerm repository.
+// Terminal engine, part of CoderTerm: change it only from the CoderTerm repository.
 
 #include <QPointer>
 #include <QSplitter>

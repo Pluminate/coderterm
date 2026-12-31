@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=PlumTerm
+Name=CoderTerm
 Comment=Terminal emulator
-Exec=plumterm %U
-Icon=plumterm
+Exec=coderterm %U
+Icon=coderterm
 Terminal=false
 Categories=System;TerminalEmulator;Utility;
-StartupWMClass=plumterm
+StartupWMClass=coderterm
 Keywords=terminal;shell;console;
 X-ExecArg=-e

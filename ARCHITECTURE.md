@@ -1,4 +1,4 @@
-# PlumTerm: architecture
+# CoderTerm: architecture
 
 Native macOS terminal: a Rust core (`core/`) behind a C ABI plus a Qt 6 Widgets shell (`src/`).
 Replaces the earlier Electron/React app, which has been removed.
@@ -7,7 +7,7 @@ Modeled on ~/Work/pluminate. Plan: see the approved migration plan.
 ```
  Qt Widgets shell (C++20)   src/                    MainWindow, TerminalScreen, panes, dialogs
    |  CoreBridge.h                                  only place that calls the C ABI
- C ABI                      core/plumterm_core.h
+ C ABI                      core/coderterm_core.h
    |
  Rust core (staticlib)      core/src/               pty.rs (portable-pty), later git/ai/tasks/settings/session/mobile
 ```
@@ -24,9 +24,9 @@ Modeled on ~/Work/pluminate. Plan: see the approved migration plan.
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH=$(brew --prefix qt) && cmake --build build
 ctest --test-dir build      # cargo tests + headless smoke (QT_QPA_PLATFORM=offscreen)
-./build/plumterm
+./build/coderterm
 ```
 
 ## Working agreements
 - Work on `main`; do not commit or push without asking the user. No AI attribution in commits.
-- Respect the layering: only `CoreBridge.h` includes `plumterm_core.h`.
+- Respect the layering: only `CoreBridge.h` includes `coderterm_core.h`.

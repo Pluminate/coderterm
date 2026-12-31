@@ -13,8 +13,7 @@ pub fn home_dir() -> PathBuf {
 }
 
 /// Directory holding settings.json / session.json.
-/// `TP_DATA_DIR` overrides (used by tests). Otherwise reuse the Electron app's folder when it
-/// already holds data, so existing settings and sessions carry over.
+/// `TP_DATA_DIR` overrides (used by tests).
 pub fn data_dir() -> PathBuf {
     if let Ok(d) = std::env::var("TP_DATA_DIR") {
         if !d.is_empty() { return PathBuf::from(d); }
@@ -25,33 +24,7 @@ pub fn data_dir() -> PathBuf {
     } else {
         std::env::var("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|_| home.join(".config"))
     };
-    for name in ["PlumTerm", "TerminalPro", "terminal"] {
-        let p = base.join(name);
-        if has_data(&p) { return p; }
-    }
-    let dir = base.join("PlumTerm");
-    // Windows builds up to 1.2.1 saved relative to the working folder, which the Start menu
-    // shortcut sets to the install folder.
-    if cfg!(windows) {
-        if let Some(app) = std::env::current_exe().ok().as_deref().and_then(std::path::Path::parent) {
-            copy_data(&app.join(".config/PlumTerm"), &dir);
-        }
-    }
-    dir
-}
-
-const DATA_FILES: [&str; 2] = ["settings.json", "session.json"];
-
-fn has_data(dir: &std::path::Path) -> bool {
-    DATA_FILES.iter().any(|f| dir.join(f).exists())
-}
-
-/// Copies the settings and session from `old`, leaving the originals in place.
-fn copy_data(old: &std::path::Path, new: &std::path::Path) {
-    if !has_data(old) || std::fs::create_dir_all(new).is_err() { return; }
-    for f in DATA_FILES {
-        if old.join(f).exists() { let _ = std::fs::copy(old.join(f), new.join(f)); }
-    }
+    base.join("CoderTerm")
 }
 
 /// Write via temp file + rename so a crash never leaves a half-written file.
@@ -89,15 +62,4 @@ pub fn test_dir(tag: &str) -> PathBuf {
 mod tests {
     use super::*;
 
-    #[test]
-    fn copy_data_carries_old_files_over_and_keeps_them() {
-        let d = test_dir("store-copy");
-        let (old, new) = (d.join("old"), d.join("new"));
-        copy_data(&old, &new);
-        assert!(!new.exists());
-        std::fs::create_dir_all(&old).unwrap();
-        std::fs::write(old.join("settings.json"), "{}").unwrap();
-        copy_data(&old, &new);
-        assert!(has_data(&new) && has_data(&old));
-    }
 }

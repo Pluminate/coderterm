@@ -5,7 +5,7 @@
 #include <QJsonValue>
 #include <QString>
 #include <QStringList>
-#include "plumterm_core.h"
+#include "coderterm_core.h"
 
 // Thin C++ wrapper over the Rust core C ABI. The only place that talks to it.
 namespace CoreBridge {

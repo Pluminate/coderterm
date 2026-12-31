@@ -29,8 +29,8 @@ static QIcon resolveLinuxAppIcon() {
     const QString appDir = QCoreApplication::applicationDirPath();
     const QStringList candidates = {
         appDir + QStringLiteral("/icon.png"),
-        appDir + QStringLiteral("/../packaging/plumterm-512.png"),
-        QStringLiteral("/usr/share/icons/hicolor/512x512/apps/plumterm.png"),
+        appDir + QStringLiteral("/../packaging/coderterm-512.png"),
+        QStringLiteral("/usr/share/icons/hicolor/512x512/apps/coderterm.png"),
     };
     for (const QString &path : candidates) {
         if (QFile::exists(path)) {
@@ -44,7 +44,7 @@ static QIcon resolveLinuxAppIcon() {
             }
         }
     }
-    return QIcon::fromTheme(QStringLiteral("plumterm"));
+    return QIcon::fromTheme(QStringLiteral("coderterm"));
 }
 #endif
 
@@ -68,7 +68,7 @@ int main(int argc, char **argv) {
 #ifndef Q_OS_MACOS
     app.installEventFilter(new ShiftWheel(&app));
 #endif
-    qunsetenv("PLUMTERM_NO_AI"); // started from a chat's shell, this is a new terminal of its own
+    qunsetenv("CODERTERM_NO_AI"); // started from a chat's shell, this is a new terminal of its own
 #ifdef Q_OS_WIN
     if (scaled) qunsetenv("QT_SCALE_FACTOR"); // the shells started here must not inherit it
     // Windows has no Menlo, and what Qt picks in its place is a thin Courier.
@@ -79,9 +79,9 @@ int main(int argc, char **argv) {
         return CoreBridge::openIn(QStringLiteral("pluminate-ide"), action).toObject().value(QLatin1String(answer)).toBool();
     };
     PluminateLink::setLauncher({[ide] { return ide({}, "installed"); }, [ide] { return ide(QStringLiteral("start"), "opened"); }});
-    QApplication::setApplicationName("PlumTerm");
+    QApplication::setApplicationName("CoderTerm");
 #ifdef Q_OS_LINUX
-    QGuiApplication::setDesktopFileName(QStringLiteral("plumterm"));
+    QGuiApplication::setDesktopFileName(QStringLiteral("coderterm"));
     const QIcon appIcon = resolveLinuxAppIcon();
     if (!appIcon.isNull()) {
         app.setWindowIcon(appIcon);
@@ -91,20 +91,20 @@ int main(int argc, char **argv) {
 
     QStringList args = app.arguments();
     const bool headless = !qEnvironmentVariableIsEmpty("TP_HEADLESS_EXIT");
-    // `plumterm --toggle`: show/hide an already-running instance (bind this in
+    // `coderterm --toggle`: show/hide an already-running instance (bind this in
     // your desktop's keyboard settings where global hotkeys aren't possible,
     // e.g. Wayland). With no instance running, fall through and launch.
     if (args.removeAll(QStringLiteral("--toggle")) > 0 && GlobalHotkey::sendToggleToRunningInstance()) {
         return 0;
     }
 
-    // Terminal-emulator CLI (so PlumTerm works as x-terminal-emulator / default terminal):
+    // Terminal-emulator CLI (so CoderTerm works as x-terminal-emulator / default terminal):
     //   -e/-x/--command/--execute CMD [ARGS...]   run CMD instead of the shell prompt (rest of argv)
     //   --working-directory[=]DIR, --cwd DIR      start directory
     //   -T/--title/-t TITLE, --class/--name X     accepted and ignored
     //   --                                        everything after is the command
     //   DIR                                       bare existing directory = start directory
-    // `plumterm --chat DIR [--chat-session ID]`: a tab with pluminate-ai's chat. A running instance takes it.
+    // `coderterm --chat DIR [--chat-session ID]`: a tab with askagents's chat. A running instance takes it.
     QString chatDir, chatSession;
     if (const int at = args.indexOf(QStringLiteral("--chat")); at > 0 && at + 1 < args.size()) {
         chatDir = QFileInfo(args.takeAt(at + 1)).absoluteFilePath();

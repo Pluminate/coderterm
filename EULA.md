@@ -1,14 +1,14 @@
-# PlumTerm End-User Terms
+# CoderTerm End-User Terms
 
 Copyright (c) 2024-2026 Pluminate.
 All rights reserved.
 
-These terms apply to the **compiled PlumTerm application** (the installers,
+These terms apply to the **compiled CoderTerm application** (the installers,
 packages and binaries published as official releases). The **source code** in
 this repository is licensed separately, under the PolyForm Strict License 1.0.0
 (see `LICENSE`).
 
-PlumTerm is provided free of charge for personal and professional use, in
+CoderTerm is provided free of charge for personal and professional use, in
 binary form, under these terms:
 
 1. You may install and use the software.

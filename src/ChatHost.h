@@ -7,7 +7,7 @@ class QLocalServer;
 class QLocalSocket;
 class TerminalPane;
 
-// The door pluminate-ai knocks on to have its chat drawn over the pane it runs in. Each pane's shell
+// The door askagents knocks on to have its chat drawn over the pane it runs in. Each pane's shell
 // gets the socket's name and a token of its own. The socket is the user's alone, and nothing printed
 // into a terminal can open it.
 class ChatHost : public QObject {

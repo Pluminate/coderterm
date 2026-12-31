@@ -565,14 +565,14 @@ protected:
             if (url.isLocalFile()) files << url.toLocalFile();
         // Qt takes seconds to lay out a few hundred thousand characters, so the agent is given a file instead.
         if (files.isEmpty() && source->text().size() > 20000) {
-            QTemporaryFile file(QDir::tempPath() + QStringLiteral("/plumterm-paste-XXXXXX.txt"));
+            QTemporaryFile file(QDir::tempPath() + QStringLiteral("/coderterm-paste-XXXXXX.txt"));
             file.setAutoRemove(false);
             const QByteArray text = source->text().toUtf8();
             if (file.open() && file.write(text) == text.size() && onFiles) return onFiles({file.fileName()});
         }
         // Office apps copy text along with a picture of it.
         if (files.isEmpty() && source->hasImage() && !source->hasText()) {
-            QTemporaryFile file(QDir::tempPath() + QStringLiteral("/plumterm-image-XXXXXX.png"));
+            QTemporaryFile file(QDir::tempPath() + QStringLiteral("/coderterm-image-XXXXXX.png"));
             file.setAutoRemove(false);
             if (file.open() && qvariant_cast<QImage>(source->imageData()).save(&file, "PNG")) files << file.fileName();
         }
@@ -1665,7 +1665,7 @@ void ChatView::showSessions() {
         const QString title = s.value("title").toString().simplified();
         if (!std::all_of(words.begin(), words.end(), [&title](const QString &w) { return title.contains(w, Qt::CaseInsensitive); }))
             continue;
-        // An older pluminate-ai does not say, and cannot close or remove either.
+        // An older askagents does not say, and cannot close or remove either.
         const bool known = s.contains("open"), isOpen = !known || s.value("open").toBool();
         const QString when = QDateTime::fromMSecsSinceEpoch(qint64(s.value("updated").toDouble())).toString(QStringLiteral("d MMM, HH:mm"));
         const QString id = s.value("id").toString();
@@ -1749,7 +1749,7 @@ void ChatView::renameShown() {
 
 void ChatView::renameSession(const QString &id, const QString &title, QWidget *over, const QRect &at) {
     finishRename(false);
-    if (id.isEmpty() || !m_state.value("rename").toBool()) return; // an older pluminate-ai cannot
+    if (id.isEmpty() || !m_state.value("rename").toBool()) return; // an older askagents cannot
     m_renameId = id;
     m_renameFrom = title;
     m_rename = new QLineEdit(title, over);
@@ -1806,7 +1806,7 @@ bool ChatView::clickCross(QMouseEvent *e) {
 
 void ChatView::showState(const QJsonObject &state) {
     m_state = state;
-    m_mic->setVisible(state.value("voice").toBool()); // an older pluminate-ai cannot
+    m_mic->setVisible(state.value("voice").toBool()); // an older askagents cannot
     m_titleText = state.value("title").toString();
     elide(m_title, m_titleText);
     m_title->setToolTip(state.value("rename").toBool() && !state.value("session").toString().isEmpty()
@@ -1957,7 +1957,7 @@ void ChatView::showQueue() {
             connect(b, &QToolButton::clicked, this, [this, id, edit] { send({{"type", "unqueue"}, {"id", id}, {"edit", edit}}); });
             inner->addWidget(b);
         };
-        if (m_state.value("sendNow").toBool()) { // an older pluminate-ai cannot
+        if (m_state.value("sendNow").toBool()) { // an older askagents cannot
             auto *now = new QToolButton(bubble);
             now->setText(QStringLiteral("Send now"));
             now->setAccessibleName(QStringLiteral("sendQueued"));

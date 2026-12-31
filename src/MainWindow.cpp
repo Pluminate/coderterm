@@ -710,7 +710,7 @@ void MainWindow::openChatTab(const QString &dir, const QString &session) {
     if (!m_activePane || !m_activePane->view()) return;
     // The command is ours; only a well-formed session id is taken from the request.
     static const QRegularExpression id(QStringLiteral("^s-[0-9a-f]+$"));
-    QByteArray command = "pluminate-ai";
+    QByteArray command = "askagents";
     if (id.match(session).hasMatch()) command += " resume " + session.toLatin1();
     m_activePane->view()->setStartupInput(command + "\r");  // Enter; PowerShell reads \n as "new line"
 }
@@ -1269,7 +1269,7 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *e) {
 // --- default terminal suggestion (Linux) ---
 
 #if defined(Q_OS_LINUX)
-static bool plumTermIsDefaultTerminal() {
+static bool coderTermIsDefaultTerminal() {
     const QString self = QFileInfo(QCoreApplication::applicationFilePath()).canonicalFilePath();
     const QString alt = QFileInfo(QStringLiteral("/usr/bin/x-terminal-emulator")).canonicalFilePath();
     return !self.isEmpty() && alt == self;
@@ -1281,7 +1281,7 @@ void MainWindow::showDefaultTerminalBannerIfNeeded() {
     if (m_banner || !m_rootLayout) return;
     if (!qEnvironmentVariableIsEmpty("TP_SHOT") || !qEnvironmentVariableIsEmpty("TP_HEADLESS_EXIT")) return;
     if (!CoreBridge::settings().toObject().value(QStringLiteral("suggestDefaultTerminal")).toBool(true)) return;
-    if (plumTermIsDefaultTerminal()) return;
+    if (coderTermIsDefaultTerminal()) return;
     if (QStandardPaths::findExecutable(QStringLiteral("update-alternatives")).isEmpty()
         && !QFile::exists(QStringLiteral("/usr/bin/update-alternatives"))) return;
 
@@ -1299,7 +1299,7 @@ void MainWindow::showDefaultTerminalBannerIfNeeded() {
     auto *row = new QHBoxLayout(banner);
     row->setContentsMargins(12, 6, 8, 6);
     row->setSpacing(8);
-    auto *label = new QLabel(tr("Make PlumTerm your default terminal?"), banner);
+    auto *label = new QLabel(tr("Make CoderTerm your default terminal?"), banner);
     auto *setBtn = new QPushButton(tr("Set as default"), banner);
     setBtn->setObjectName(QStringLiteral("primary"));
     auto *laterBtn = new QPushButton(tr("Not now"), banner);
@@ -1334,8 +1334,8 @@ void MainWindow::showDefaultTerminalBannerIfNeeded() {
                 QProcess::execute(QStringLiteral("gsettings"), {QStringLiteral("set"), QStringLiteral("org.gnome.desktop.default-applications.terminal"), QStringLiteral("exec-arg"), QStringLiteral("-e")});
                 const QString cfg = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
                 QFile f(cfg + QStringLiteral("/xdg-terminals.list"));
-                if (QDir().mkpath(cfg) && f.open(QIODevice::WriteOnly | QIODevice::Truncate)) f.write("plumterm.desktop\n");
-                label->setText(tr("PlumTerm is now your default terminal."));
+                if (QDir().mkpath(cfg) && f.open(QIODevice::WriteOnly | QIODevice::Truncate)) f.write("coderterm.desktop\n");
+                label->setText(tr("CoderTerm is now your default terminal."));
                 setBtn->hide(); neverBtn->hide();
                 laterBtn->setText(tr("Close"));
                 QTimer::singleShot(4000, this, dismiss);

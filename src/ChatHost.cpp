@@ -16,7 +16,7 @@ ChatHost *ChatHost::instance() {
 
 ChatHost::ChatHost(QObject *parent) : QObject(parent), m_server(new QLocalServer(this)) {
     m_server->setSocketOptions(QLocalServer::UserAccessOption);
-    const QString name = QStringLiteral("plumterm-chat-%1-%2")
+    const QString name = QStringLiteral("coderterm-chat-%1-%2")
                              .arg(QCoreApplication::applicationPid())
                              .arg(QUuid::createUuid().toString(QUuid::Id128).left(8));
     QLocalServer::removeServer(name);

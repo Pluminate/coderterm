@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.pluminate.coderterm</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <name>CoderTerm</name>
+  <summary>CoderTerm terminal emulator</summary>
+  <description>
+    <p>CoderTerm is a fast terminal emulator.</p>
+  </description>
+  <launchable type="desktop-id">coderterm.desktop</launchable>
+  <icon type="stock">coderterm</icon>
+  <url type="homepage">https://github.com/Pluminate/coderterm</url>
+  <developer id="io.github.pluminate"><name>Pluminate</name></developer>
+  <provides><binary>coderterm</binary></provides>
+</component>

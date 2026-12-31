@@ -241,7 +241,7 @@ private slots:
         QVERIFY(gone());
         QCOMPARE(sent.count(), 0); // nothing renamed, and the run was not stopped
 
-        state.remove("rename"); // an older pluminate-ai
+        state.remove("rename"); // an older askagents
         chat.receive(state);
         QTest::mouseDClick(title, Qt::LeftButton);
         QVERIFY(!editor());
@@ -1137,7 +1137,7 @@ private slots:
         auto *mic = chat.findChild<QToolButton *>(QStringLiteral("mic"));
         auto *input = chat.findChildren<QPlainTextEdit *>().first();
         chat.receive({{"type", "state"}});
-        QVERIFY(mic && mic->isHidden()); // a pluminate-ai without voice
+        QVERIFY(mic && mic->isHidden()); // a askagents without voice
         chat.receive({{"type", "state"}, {"voice", true}});
         QVERIFY(!mic->isHidden());
         chat.receive({{"type", "voice"}, {"status", "recording"}});

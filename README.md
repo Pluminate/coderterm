@@ -1,6 +1,8 @@
-# PlumTerm
+# CoderTerm
 
-![PlumTerm](PlumTerm.png)
+
+
+![CoderTerm](CoderTerm.png)
 
 A modern, tabbed terminal application built with Qt 6 and Rust.
 
@@ -24,15 +26,15 @@ A modern, tabbed terminal application built with Qt 6 and Rust.
 
 ### Debian / Ubuntu
 
-Download the latest `.deb` from the [Releases](https://github.com/pluminate/plumterm/releases) page and install it:
+Download the latest `.deb` from the [Releases](https://github.com/pluminate/coderterm/releases) page and install it:
 
 ```bash
-sudo apt install ./plumterm_*.deb
+sudo apt install ./coderterm_*.deb
 ```
 
 ### macOS
 
-Download the latest `PlumTerm-*-arm64.dmg` (Apple Silicon) from the [Releases](https://github.com/pluminate/plumterm/releases) page, open it and drag PlumTerm into Applications. The app is signed and notarized by Apple.
+Download the latest `CoderTerm-*-arm64.dmg` (Apple Silicon) from the [Releases](https://github.com/pluminate/coderterm/releases) page, open it and drag CoderTerm into Applications. The app is signed and notarized by Apple.
 
 ### From source (macOS)
 
@@ -42,7 +44,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # if you don't 
 ./install-local.sh
 ```
 
-This builds the app and installs `PlumTerm.app` into `/Applications`. To install somewhere else, pass the folder: `./install-local.sh ~/Applications`.
+This builds the app and installs `CoderTerm.app` into `/Applications`. To install somewhere else, pass the folder: `./install-local.sh ~/Applications`.
 
 ## Development
 
@@ -56,16 +58,16 @@ This builds the app and installs `PlumTerm.app` into `/Applications`. To install
 cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH=$(brew --prefix qt)
 cmake --build build
 ctest --test-dir build
-./build/plumterm
+./build/coderterm
 ```
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for how the code is organised.
 
 ## License
 
-PlumTerm is **source-available**, not open source.
+CoderTerm is **source-available**, not open source.
 
 - **Source code** (this repository): [PolyForm Strict License 1.0.0](LICENSE). You may read the code and use it for noncommercial purposes, but you may not modify it, redistribute it, or use it commercially.
 - **Compiled app** (official releases): free to use under the [End-User Terms](EULA.md).
 
-Copyright (c) 2024-2026 Pluminate. "PlumTerm" and "Pluminate" are names of the publisher; this license does not grant any right to use them.
+Copyright (c) 2024-2026 Pluminate. "CoderTerm" and "Pluminate" are names of the publisher; this license does not grant any right to use them.

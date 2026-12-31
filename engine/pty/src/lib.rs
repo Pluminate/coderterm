@@ -1,4 +1,4 @@
-//! Terminal engine, part of PlumTerm: change it only from the PlumTerm repository.
+//! Terminal engine, part of CoderTerm: change it only from the CoderTerm repository.
 //! Pseudo-terminal sessions. Output is pushed to the host through a C callback
 //! invoked from a reader thread; the host must marshal it onto its own thread.
 
@@ -153,19 +153,19 @@ fn drop_launcher_env(cmd: &mut CommandBuilder, from_agent: bool) {
 
 // Read before your own .zshenv, which it then loads; completion is set up at the first prompt, and only if
 // your files left it off.
-const ZSHENV: &str = r#"# Written by PlumTerm. Adds Tab completion when your own zsh files set none up.
+const ZSHENV: &str = r#"# Written by CoderTerm. Adds Tab completion when your own zsh files set none up.
 if [[ -n "${PL_ZDOTDIR-}" ]]; then export ZDOTDIR="$PL_ZDOTDIR"; else unset ZDOTDIR; fi
 unset PL_ZDOTDIR
 [[ -f "${ZDOTDIR:-$HOME}/.zshenv" ]] && source "${ZDOTDIR:-$HOME}/.zshenv"
 if [[ -o interactive ]]; then
-  _plumterm_complete() {
-    precmd_functions=(${precmd_functions:#_plumterm_complete})
+  _coderterm_complete() {
+    precmd_functions=(${precmd_functions:#_coderterm_complete})
     (( $+functions[compdef] )) && return
-    autoload -Uz compinit && compinit -i -d "$HOME/.cache/plumterm/zcompdump" || return
+    autoload -Uz compinit && compinit -i -d "$HOME/.cache/coderterm/zcompdump" || return
     zstyle ':completion:*' menu select
     zstyle ':completion:*' matcher-list 'm:{a-z}={A-Za-z}'
   }
-  precmd_functions+=(_plumterm_complete)
+  precmd_functions+=(_coderterm_complete)
 fi
 "#;
 
@@ -180,7 +180,7 @@ fn add_completion(cmd: &mut CommandBuilder, shell: &str) {
     } else if name == "zsh" && !cfg!(windows) {
         // In your home, not in a shared temporary folder where someone else could put a file first.
         let Some(home) = std::env::var_os("HOME") else { return };
-        let dir = std::path::Path::new(&home).join(".cache/plumterm/zsh");
+        let dir = std::path::Path::new(&home).join(".cache/coderterm/zsh");
         if std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(".zshenv"), ZSHENV)).is_err() {
             return;
         }
@@ -639,7 +639,7 @@ mod tests {
                 .env_clear().env("HOME", &home).env("ZDOTDIR", &shim).output().unwrap();
             String::from_utf8_lossy(&out.stdout).trim().to_string()
         };
-        std::fs::create_dir_all(home.join(".cache/plumterm")).unwrap();
+        std::fs::create_dir_all(home.join(".cache/coderterm")).unwrap();
         assert_eq!(run(""), "1 [] zstyle ':completion:*' menu select");
         assert_eq!(run("compdef() { : }"), "1 []");
         std::fs::remove_dir_all(&home).ok();
