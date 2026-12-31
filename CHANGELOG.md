@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 ---
 
 ## [Unreleased]
+### Added
+- askagents chat: a sent picture stays a blue "[Image #1]" in your message, as in the box, and a click shows it.
+
 ### Fixed
 - askagents chat on Windows: a code block inside a numbered list no longer swallows the items after it.
 

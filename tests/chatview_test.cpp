@@ -242,6 +242,21 @@ private slots:
         QCOMPARE(code, 2);
     }
 
+    void aSentPictureKeepsItsTag() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        chat.receive(item("user", "look at [Image: shot.png] please\n\nAttached: /tmp/x/shot.png, /tmp/x/notes.txt"));
+        auto *message = chat.findChild<QTextBrowser *>(QStringLiteral("user"));
+        QVERIFY(message);
+        QCOMPARE(message->toPlainText(), QStringLiteral("look at [Image #1] please\n\nAttached: /tmp/x/notes.txt"));
+        QTextCursor tag = message->document()->find(QStringLiteral("[Image #1]"));
+        QCOMPARE(tag.charFormat().foreground().color(), QColor("#8cc4ff"));
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        QTest::keyClick(input, Qt::Key_Up);
+        QCOMPARE(input->toPlainText(), QStringLiteral("look at  please\n\nAttached: /tmp/x/notes.txt"));
+    }
+
     void enterSendsAndShiftEnterDoesNot() {
         ChatView chat(nullptr, true);
         chat.resize(900, 600);

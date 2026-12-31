@@ -67,6 +67,35 @@
 #include <QRegularExpression>
 #include <QTextTable>
 
+// "[Image #1]", which stands in the box for a pasted picture, as Claude Code writes it.
+const QRegularExpression &imageTag() {
+    static const QRegularExpression tag(QStringLiteral("\\[Image #(\\d{1,4})\\]"));
+    return tag;
+}
+
+// A sent message is kept with its pictures named by file, and their paths listed under it. This puts it back
+// as it was in the box, with "[Image #1]", and gives the pictures' paths in that order.
+QString asTyped(const QString &body, QStringList *pictures = nullptr) {
+    static const QRegularExpression attached(QStringLiteral("(?:\\n\\n|^)Attached: ([^\\n]*)"));
+    const auto list = attached.match(body);
+    if (!list.hasMatch()) return body;
+    QString text = body.left(list.capturedStart());
+    QStringList others;
+    int number = 0;
+    for (const QString &path : list.captured(1).split(QStringLiteral(", "))) {
+        const QString named = QStringLiteral("[Image: %1]").arg(QFileInfo(path).fileName());
+        if (!text.contains(named)) {
+            others << path;
+            continue;
+        }
+        text.replace(named, QStringLiteral("[Image #%1]").arg(++number));
+        if (pictures) *pictures << path;
+    }
+    if (!number) return body;
+    if (!others.isEmpty()) text += QStringLiteral("\n\nAttached: ") + others.join(QStringLiteral(", "));
+    return text + body.mid(list.capturedEnd());
+}
+
 // Where the backticks in what you type make code, read as Markdown reads them: ``` on a line of its own opens a
 // block that runs to the next one, and a run of backticks closes with a run as long on the same line.
 namespace Ticks {
@@ -132,6 +161,9 @@ public:
     }
     std::function<QStringList()> directories;
     std::function<void(const QString &)> openReference, lookUp;
+    QStringList pictures; // what "[Image #1]" and so on stand for in a message of yours
+    std::function<void(const QString &)> openPicture;
+    QColor pictureColor; // the box's blue, lighter or darker to read on the bubble
     void reshow() { show(QString(m_body), m_markdown); } // after the font has changed
     void show(const QString &body, bool markdown) {
         m_body = body;
@@ -213,6 +245,10 @@ protected:
         const Target target = plain ? targetAt(e->position(), e->modifiers()) : Target{};
         QTextBrowser::mouseReleaseEvent(e);
         if (target.text.isEmpty()) return;
+        if (target.picture) {
+            if (openPicture) openPicture(target.text);
+            return;
+        }
         if (target.web) {
             QDesktopServices::openUrl(QUrl(target.text));
             return;
@@ -335,6 +371,7 @@ private:
         QString text;
         bool name = false; // a class or function to look up, rather than a file
         bool web = false;  // an address for the browser
+        bool picture = false;
     };
     void setCodeFont() {
         QList<std::pair<int, int>> code;
@@ -436,6 +473,16 @@ private:
                 cursor.setPosition(b.position() + int(at) + 1);
                 return cursor.charFormat().fontFixedPitch();
             };
+            for (auto it = imageTag().globalMatch(line); it.hasNext();) {
+                const auto m = it.next();
+                if (pictureFor(m).isEmpty()) continue;
+                QTextCharFormat tag;
+                tag.setForeground(pictureColor);
+                QTextCursor cursor(document());
+                cursor.setPosition(b.position() + int(m.capturedStart()));
+                cursor.setPosition(b.position() + int(m.capturedEnd()), QTextCursor::KeepAnchor);
+                cursor.mergeCharFormat(tag);
+            }
             const auto urls = addresses(line);
             for (const auto &[start, length] : urls) mark(start, length);
             const auto inAddress = [&urls](qsizetype at) {
@@ -458,6 +505,7 @@ private:
         edit.endEditBlock();
     }
 
+    QString pictureFor(const QRegularExpressionMatch &tag) const { return pictures.value(tag.captured(1).toInt() - 1); }
     // What a click here would open: a file that is mentioned, a type written as code, or with Ctrl (Cmd) any name.
     Target targetAt(const QPointF &at, Qt::KeyboardModifiers modifiers) const {
         const QPointF scrolled(horizontalScrollBar()->value(), verticalScrollBar()->value());
@@ -472,6 +520,10 @@ private:
         while (from > 0 && isWord(from - 1)) --from;
         while (to < line.size() && isWord(to)) ++to;
         const QString word = line.mid(from, to - from);
+        for (auto it = imageTag().globalMatch(line); it.hasNext();) {
+            const auto m = it.next();
+            if (i >= m.capturedStart() && i < m.capturedEnd() && !pictureFor(m).isEmpty()) return {pictureFor(m), false, false, true};
+        }
         for (const auto &[start, length] : addresses(line))
             if (i >= start && i < start + length) return {line.mid(start, length), false, true};
         if (modifiers & Qt::ControlModifier) return CodeSearch::isName(word) ? Target{word, true} : Target{};
@@ -610,12 +662,6 @@ private:
     };
     QWidget *m_edge;
 };
-
-// "[Image #1]", which stands in the box for a pasted picture, as Claude Code writes it.
-const QRegularExpression &imageTag() {
-    static const QRegularExpression tag(QStringLiteral("\\[Image #(\\d{1,4})\\]"));
-    return tag;
-}
 
 // What stands out in the box as it is typed: code between backticks, and the pasted pictures.
 class ComposerColors : public QSyntaxHighlighter {
@@ -1865,7 +1911,7 @@ void ChatView::receive(const QJsonObject &message) {
         // Drawing hundreds of messages takes about a second, so a long session opens on its newest.
         const QJsonArray items = message.value("items").toArray();
         for (const QJsonValue &v : items) // all of them, drawn or not
-            if (v.toObject().value("kind").toString() == QLatin1String("user")) remember(v.toObject().value("body").toString());
+            if (v.toObject().value("kind").toString() == QLatin1String("user")) remember(asTyped(v.toObject().value("body").toString()));
         constexpr qsizetype kShown = 60;
         qsizetype from = qMax<qsizetype>(0, items.size() - kShown);
         // From something you asked, so that no reply starts halfway.
@@ -1890,7 +1936,7 @@ void ChatView::receive(const QJsonObject &message) {
         m_follow = true;
     } else if (type == QLatin1String("item")) {
         const QJsonObject item = message.value("item").toObject();
-        if (item.value("kind").toString() == QLatin1String("user")) remember(item.value("body").toString());
+        if (item.value("kind").toString() == QLatin1String("user")) remember(asTyped(item.value("body").toString()));
         addItem(item);
     } else if (type == QLatin1String("delta")) {
         addDelta(message.value("text").toString());
@@ -2455,7 +2501,12 @@ void ChatView::addItem(const QJsonObject &item) {
         bubble->setObjectName(QStringLiteral("bubble"));
         auto *inner = new QHBoxLayout(bubble);
         inner->setContentsMargins(12, 8, 12, 8);
-        ChatText *view = text(body, false, "user");
+        QStringList pictures;
+        ChatText *view = text(asTyped(body, &pictures), false, "user");
+        view->pictures = pictures;
+        view->pictureColor = QColor(m_dark ? "#8cc4ff" : "#1a56db");
+        view->openPicture = [this](const QString &path) { previewImage(path); };
+        if (!pictures.isEmpty()) view->reshow(); // now that it knows what the tags stand for
         if (item.value("voice").toBool()) { // you spoke it: its words may not be quite yours
             auto *spoken = new QLabel(bubble);
             spoken->setObjectName(QStringLiteral("spoken"));
@@ -2472,7 +2523,7 @@ void ChatView::addItem(const QJsonObject &item) {
         view->ensurePolished(); // now that it is in the chat
         view->hug();
         m_follow = true;
-        m_exchanges.append({body, {}, {}, row});
+        m_exchanges.append({asTyped(body), {}, {}, row});
         m_talkTimer.start();
     } else if (kind == QLatin1String("assistant")) {
         if (!title.isEmpty()) append(label(title, "muted"));
