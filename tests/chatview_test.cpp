@@ -96,6 +96,137 @@ private slots:
         QCOMPARE(bar->value(), stopped);
     }
 
+    void backticksShowAsCodeInWhatYouSent() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        chat.receive(item("user", "`run` it\n# not *a* heading ` alone\n```\nmake  all\n\nmake test\n```"));
+        auto *message = chat.findChild<QTextBrowser *>(QStringLiteral("user"));
+        QVERIFY(message);
+        const auto check = [message] {
+            QTextDocument *doc = message->document();
+            QCOMPARE(doc->toPlainText(), QStringLiteral("run it\n# not *a* heading ` alone\nmake  all\n\nmake test"));
+            QCOMPARE(doc->documentMargin(), 0.0);
+            const auto fixedAt = [doc](int at) {
+                QTextCursor cursor(doc);
+                cursor.setPosition(at + 1);
+                return cursor.charFormat().fontFixedPitch();
+            };
+            QVERIFY(fixedAt(0));
+            QVERIFY(!fixedAt(4));
+            QVERIFY(!doc->findBlockByNumber(1).blockFormat().hasProperty(QTextFormat::BlockCodeFence));
+            for (int i = 2; i < 5; ++i)
+                QVERIFY(doc->findBlockByNumber(i).blockFormat().hasProperty(QTextFormat::BlockCodeFence));
+        };
+        check();
+        TextFont::set({}, 18); // laid out again
+        chat.applyFont();
+        QTRY_COMPARE(message->fontInfo().pixelSize(), 18);
+        check();
+        TextFont::set({}, 0);
+
+        chat.receive(item("user", "```npm run build -- --watch```"));
+        const auto all = chat.findChildren<QTextBrowser *>(QStringLiteral("user"));
+        QCOMPARE(all.size(), 2);
+        QTextBrowser *command = all.last();
+        QCOMPARE(command->toPlainText(), QStringLiteral("npm run build -- --watch"));
+        QTRY_VERIFY(command->viewport()->width() > 100);
+        QTest::qWait(50);
+        QCOMPARE(command->document()->begin().layout()->lineCount(), 1); // the bubble is measured in the code's font
+    }
+
+    void typedWordsAreNeverTakenForAFence() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.receive(item("user", "```npm run build\nnpm test```"));
+        chat.receive(item("user", "```\n```"));
+        const auto all = chat.findChildren<QTextBrowser *>(QStringLiteral("user"));
+        QCOMPARE(all.size(), 2);
+        QCOMPARE(all[0]->toPlainText(), QStringLiteral("```npm run build\nnpm test```"));
+        QCOMPARE(all[1]->toPlainText(), QStringLiteral("```\n```"));
+    }
+
+    void aQuoteTypedOverASelectionGoesAroundIt() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        const auto select = [input](int from, int to) {
+            QTextCursor cursor = input->textCursor();
+            cursor.setPosition(from);
+            cursor.setPosition(to, QTextCursor::KeepAnchor);
+            input->setTextCursor(cursor);
+        };
+        for (const char mark : {'`', '"', '\''}) {
+            input->setPlainText("fix this word");
+            select(4, 8);
+            QTest::keyClick(input, mark);
+            QCOMPARE(input->toPlainText(), QStringLiteral("fix %1this%1 word").arg(QLatin1Char(mark)));
+            QCOMPARE(input->textCursor().selectedText(), QStringLiteral("this"));
+            input->undo();
+            QCOMPARE(input->toPlainText(), QStringLiteral("fix this word"));
+        }
+        input->setPlainText("run make\nmake test now");
+        select(4, 18);
+        for (int i = 0; i < 3; ++i) QTest::keyClick(input, '`');
+        QCOMPARE(input->toPlainText(), QStringLiteral("run \n```\nmake\nmake test\n```\n now"));
+        QCOMPARE(input->textCursor().selectedText(), QStringLiteral("make") + QChar(0x2029) + QStringLiteral("make test"));
+    }
+
+    void theBackticksAreHiddenOnceClosed() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        const auto hidden = [input](int line, int at) {
+            for (const auto &range : input->document()->findBlockByNumber(line).layout()->formats())
+                if (at >= range.start && at < range.start + range.length && range.format.foreground().color().alpha() == 0) return true;
+            return false;
+        };
+        QTest::keyClicks(input, "a `b");
+        QVERIFY(!hidden(0, 2));
+        QTest::keyClicks(input, "` c");
+        QVERIFY(hidden(0, 2));
+        QVERIFY(!hidden(0, 3));
+        QVERIFY(hidden(0, 4));
+        QCOMPARE(input->toPlainText(), QStringLiteral("a `b` c"));
+        input->setPlainText("```\nx");
+        QVERIFY(!hidden(0, 0));
+        input->moveCursor(QTextCursor::End);
+        QTest::keyClick(input, Qt::Key_Return, Qt::ShiftModifier);
+        QTest::keyClicks(input, "```");
+        QVERIFY(hidden(0, 0));
+        QVERIFY(hidden(2, 0));
+        QTest::keyClick(input, Qt::Key_Backspace);
+        QVERIFY(!hidden(0, 0));
+    }
+
+    void theArrowsGoThroughWhatWasSent() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        chat.receive(item("user", "first"));
+        chat.receive(item("user", "second\nline"));
+        QTest::keyClicks(input, "draft");
+        QTest::keyClick(input, Qt::Key_Up);
+        QCOMPARE(input->toPlainText(), QStringLiteral("second\nline"));
+        QTest::keyClick(input, Qt::Key_Up); // first to the line above
+        QCOMPARE(input->toPlainText(), QStringLiteral("second\nline"));
+        QTest::keyClick(input, Qt::Key_Up);
+        QCOMPARE(input->toPlainText(), QStringLiteral("first"));
+        QTest::keyClick(input, Qt::Key_Up);
+        QCOMPARE(input->toPlainText(), QStringLiteral("first"));
+        QTest::keyClick(input, Qt::Key_Down);
+        QCOMPARE(input->toPlainText(), QStringLiteral("second\nline"));
+        QTest::keyClick(input, Qt::Key_Down);
+        QCOMPARE(input->toPlainText(), QStringLiteral("draft"));
+        input->setPlainText("/compact"); // a command is not shown in the chat, and still comes back
+        QTest::keyClick(input, Qt::Key_Escape);
+        QTest::keyClick(input, Qt::Key_Return);
+        QTest::keyClick(input, Qt::Key_Up);
+        QCOMPARE(input->toPlainText(), QStringLiteral("/compact"));
+    }
+
     void enterSendsAndShiftEnterDoesNot() {
         ChatView chat(nullptr, true);
         chat.resize(900, 600);

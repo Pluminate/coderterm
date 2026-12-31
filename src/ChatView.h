@@ -27,6 +27,7 @@ class QScrollArea;
 class QToolButton;
 class QVBoxLayout;
 class ChatInput;
+class QKeyEvent;
 class ChatText;
 class ChatPane;
 class FilePreview;
@@ -80,6 +81,8 @@ private:
     void renameShown();
     void finishRename(bool keep);
     void submit();
+    bool recall(const QKeyEvent *e); // an arrow in the message box, through what was sent
+    void remember(QString text);
     void toggleVoice();                      // the microphone button: record, or finish recording
     void showVoice(const QJsonObject &voice); // what the program says of it
     void voiceButton();                      // the button and the box's hint, for where voice has got to
@@ -201,6 +204,9 @@ private:
     QListWidget *m_commands = nullptr;
     QFrame *m_composer = nullptr;
     ChatInput *m_input = nullptr;
+    QStringList m_sent;           // what the arrows go through, oldest first
+    int m_recall = -1;            // how far back in what was sent; -1 when not looking
+    QString m_recalled, m_draft;  // what was put in the box, and what it replaced
     ComboBox *m_agent = nullptr;
     ComboBox *m_model = nullptr;
     ComboBox *m_effort = nullptr;

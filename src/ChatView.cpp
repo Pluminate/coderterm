@@ -67,6 +67,52 @@
 #include <QRegularExpression>
 #include <QTextTable>
 
+// Where the backticks in what you type make code, read as Markdown reads them: ``` on a line of its own opens a
+// block that runs to the next one, and a run of backticks closes with a run as long on the same line.
+namespace Ticks {
+struct Span { int from, ticks, length; }; // the backticks start at "from"; "length" is what is between them
+
+bool opensBlock(const QString &line) {
+    static const QRegularExpression re(QStringLiteral("^ {0,3}```[\\w+#.-]*\\s*$"));
+    return re.match(line).hasMatch();
+}
+bool closesBlock(const QString &line) {
+    static const QRegularExpression re(QStringLiteral("^ {0,3}```+\\s*$"));
+    return re.match(line).hasMatch();
+}
+QList<Span> spans(const QString &line) {
+    QList<Span> found;
+    static const QRegularExpression run(QStringLiteral("`+"));
+    for (qsizetype at = 0;;) {
+        const auto open = run.match(line, at);
+        if (!open.hasMatch()) return found;
+        at = open.capturedEnd();
+        for (auto it = run.globalMatch(line, at); it.hasNext();) {
+            const auto close = it.next();
+            if (close.capturedLength() != open.capturedLength()) continue;
+            found.append({int(open.capturedStart()), int(open.capturedLength()), int(close.capturedStart() - open.capturedEnd())});
+            at = close.capturedEnd();
+            break;
+        }
+    }
+}
+QStringList codeFamilies() {
+    QStringList families = TextFont::monospace();
+#ifdef Q_OS_WIN
+    if (TextFont::chosenFamily.isEmpty()) families.prepend(QStringLiteral("Cascadia Mono"));
+#endif
+    return families;
+}
+// Code is told apart by its fixed pitch, which the links and clicks go by too.
+QTextCharFormat inlineCode() {
+    QTextCharFormat format;
+    format.setFontFixedPitch(true);
+    format.setFontFamilies(codeFamilies());
+    format.setBackground(QColor(128, 128, 128, 70));
+    return format;
+}
+} // namespace Ticks
+
 // Text of a message: selectable, as tall as what is in it, never scrolling on its own.
 class ChatText : public QTextBrowser {
 public:
@@ -91,9 +137,16 @@ public:
         m_body = body;
         m_markdown = markdown;
         const QString shown = bounded(body);
+        // What you typed is shown as typed, but for the code in it.
+        m_ticks = !markdown && objectName() == QLatin1String("user") && shown.contains(QLatin1Char('`'));
         if (markdown) document()->setMarkdown(shown, QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub)
                                                         | QTextDocument::MarkdownNoHTML);
+        else if (m_ticks) setTyped(shown);
         else setPlainText(shown);
+        if (m_ticks && toPlainText().trimmed().isEmpty()) { // nothing but fences: show them
+            m_ticks = false;
+            setPlainText(shown);
+        }
         if (markdown) space();
         // Qt's own choice for code on Windows is Courier New.
 #ifdef Q_OS_WIN
@@ -101,7 +154,7 @@ public:
 #else
         if (markdown && !TextFont::chosenFamily.isEmpty()) setCodeFont();
 #endif
-        if (markdown) setBlockFont();
+        if (markdown || m_ticks) setBlockFont();
         markReferences();
         fit();
         if (m_copy) m_copy->hide(); // the blocks have moved
@@ -109,7 +162,15 @@ public:
     // How wide it would be on one line, for a bubble that hugs a short message.
     int naturalWidth() const {
         int widest = 0;
-        for (const QString &line : toPlainText().split(QLatin1Char('\n'))) widest = qMax(widest, fontMetrics().horizontalAdvance(line));
+        for (QTextBlock b = document()->begin(); b.isValid(); b = b.next()) {
+            int line = int(b.blockFormat().leftMargin() + b.blockFormat().rightMargin());
+            for (auto it = b.begin(); !it.atEnd(); ++it) { // code is in a wider font than the rest
+                const QTextFragment f = it.fragment();
+                line += QFontMetrics(f.charFormat().font().resolve(font())).horizontalAdvance(f.text());
+            }
+            if (isCode(b)) line = qMax(line, 220); // room for the Copy button
+            widest = qMax(widest, line);
+        }
         return widest + 6;
     }
     // Your own message's bubble is as wide as its text, measured in the font it is drawn in: only known once
@@ -121,7 +182,7 @@ public:
 protected:
     // Each block of code sits in a box of its own, as the diffs do.
     void paintEvent(QPaintEvent *e) override {
-        if (m_markdown) {
+        if (m_markdown || m_ticks) {
             QPainter painter(viewport());
             painter.setRenderHint(QPainter::Antialiasing);
             const bool dark = palette().color(QPalette::Text).lightness() > 127;
@@ -162,14 +223,63 @@ protected:
 
 private:
     static constexpr int kCodePad = 10; // between the code and its box
+    // The text as typed, with the backticks gone and what they held set as code.
+    void setTyped(const QString &body) {
+        document()->clear();
+        QTextCursor out(document());
+        out.beginEditBlock();
+        const QStringList lines = body.split(QLatin1Char('\n'));
+        bool first = true, fenced = false, opened = false;
+        const auto newLine = [&](const QTextBlockFormat &format) {
+            if (first) out.setBlockFormat(format);
+            else out.insertBlock(format, QTextCharFormat());
+            first = false;
+        };
+        for (const QString &line : lines) {
+            if (!fenced && Ticks::opensBlock(line)) {
+                fenced = opened = true;
+                continue;
+            }
+            if (fenced && Ticks::closesBlock(line)) {
+                fenced = false;
+                continue;
+            }
+            QTextBlockFormat format;
+            if (fenced) {
+                format.setProperty(QTextFormat::BlockCodeFence, QStringLiteral("`"));
+                format.setLeftMargin(kCodePad + 4);
+                format.setRightMargin(kCodePad + 4);
+                format.setTopMargin(opened ? kCodePad + (first ? 1 : 8) : 0);
+            }
+            newLine(format);
+            opened = false;
+            if (fenced) {
+                QTextCharFormat code;
+                code.setFontFixedPitch(true);
+                out.insertText(line, code);
+                continue;
+            }
+            int at = 0;
+            for (const Ticks::Span &span : Ticks::spans(line)) {
+                out.insertText(line.mid(at, span.from - at), QTextCharFormat());
+                out.insertText(line.mid(span.from + span.ticks, span.length), Ticks::inlineCode());
+                at = span.from + 2 * span.ticks + span.length;
+            }
+            out.insertText(line.mid(at), QTextCharFormat());
+        }
+        // The room under each block, known only now that what follows it is.
+        for (QTextBlock b = document()->begin(); b.isValid(); b = b.next()) {
+            if (!isCode(b) || isCode(b.next())) continue;
+            QTextBlockFormat format = b.blockFormat();
+            format.setBottomMargin(kCodePad + (b.next().isValid() ? 8 : 1));
+            QTextCursor(b).setBlockFormat(format);
+        }
+        out.endEditBlock();
+    }
     // A size up from the text around it, so that code under discussion is easy to read.
     void setBlockFont() {
         QTextCharFormat font;
-        QStringList families = TextFont::monospace();
-#ifdef Q_OS_WIN
-        if (TextFont::chosenFamily.isEmpty()) families.prepend(QStringLiteral("Cascadia Mono"));
-#endif
-        font.setFontFamilies(families);
+        font.setFontFamilies(Ticks::codeFamilies());
         font.setProperty(QTextFormat::FontPixelSize, TextFont::scaled(14));
         QTextCursor edit(document());
         edit.beginEditBlock();
@@ -188,7 +298,7 @@ private:
     // A Copy button in the corner of the code block under the mouse. It takes the lines as they were
     // written: where the width broke them on screen is not part of them.
     void offerCopy(const QPoint &at) {
-        QTextBlock block = m_markdown ? cursorForPosition(at).block() : QTextBlock();
+        QTextBlock block = m_markdown || m_ticks ? cursorForPosition(at).block() : QTextBlock();
         const auto rect = [this](const QTextBlock &b) { return document()->documentLayout()->blockBoundingRect(b); };
         if (!isCode(block) || at.y() > rect(block).bottom()) {
             if (m_copy) m_copy->hide();
@@ -247,6 +357,7 @@ private:
     }
     QString m_body;
     bool m_markdown = false;
+    bool m_ticks = false; // typed text with backticks in it
     // What is laid out of a message: enough to read, and never so much that it stalls the window.
     static QString bounded(const QString &text) {
         constexpr qsizetype kLine = 4000, kAll = 100000;
@@ -488,16 +599,46 @@ const QRegularExpression &imageTag() {
     return tag;
 }
 
-class ImageTagColors : public QSyntaxHighlighter {
+// What stands out in the box as it is typed: code between backticks, and the pasted pictures.
+class ComposerColors : public QSyntaxHighlighter {
 public:
     using QSyntaxHighlighter::QSyntaxHighlighter;
 
 protected:
     void highlightBlock(const QString &text) override {
+        const bool inside = previousBlockState() == 1;
+        const bool opens = !inside && Ticks::opensBlock(text), closes = inside && Ticks::closesBlock(text);
+        setCurrentBlockState(opens || (inside && !closes) ? 1 : 0);
+        // Once closed, the backticks are not shown: they stay in the text, and are sent with it.
+        if (closes || (opens && closedBelow())) {
+            QTextCharFormat hidden; // the line stays, as the air above and below the block
+            hidden.setForeground(Qt::transparent);
+            setFormat(0, int(text.size()), hidden);
+        } else if (inside || opens) {
+            setFormat(0, int(text.size()), Ticks::inlineCode());
+        } else {
+            QTextCharFormat gone; // next to no width
+            gone.setForeground(Qt::transparent);
+            gone.setProperty(QTextFormat::FontPixelSize, 1);
+            for (const Ticks::Span &span : Ticks::spans(text)) {
+                setFormat(span.from, span.ticks, gone);
+                setFormat(span.from + span.ticks, span.length, Ticks::inlineCode());
+                setFormat(span.from + span.ticks + span.length, span.ticks, gone);
+            }
+        }
         for (auto it = imageTag().globalMatch(text); it.hasNext();) {
             const auto match = it.next();
-            setFormat(int(match.capturedStart()), int(match.capturedLength()), QColor(0x4c, 0x8d, 0xff));
+            QTextCharFormat tag = format(int(match.capturedStart()));
+            tag.setForeground(QColor(0x4c, 0x8d, 0xff));
+            setFormat(int(match.capturedStart()), int(match.capturedLength()), tag);
         }
+    }
+
+private:
+    bool closedBelow() const {
+        for (QTextBlock b = currentBlock().next(); b.isValid(); b = b.next())
+            if (Ticks::closesBlock(b.text())) return true;
+        return false;
     }
 };
 
@@ -511,7 +652,14 @@ public:
         // The text wraps, so there is nothing to the side: not even for a run of spaces, which Qt lets hang.
         setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         connect(horizontalScrollBar(), &QScrollBar::valueChanged, this, [this] { horizontalScrollBar()->setValue(0); });
-        new ImageTagColors(document());
+        auto *colors = new ComposerColors(document());
+        // Closing a block changes how the line that opened it looks, which is above what was typed.
+        connect(this, &QPlainTextEdit::textChanged, this, [this, colors, busy = false]() mutable {
+            if (busy || !toPlainText().contains(QLatin1String("```"))) return;
+            busy = true;
+            colors->rehighlight();
+            busy = false;
+        });
         viewport()->setMouseTracking(true);
         connect(this, &QPlainTextEdit::textChanged, this, [this] { fit(); });
         fit();
@@ -537,11 +685,15 @@ public:
 protected:
     void keyPressEvent(QKeyEvent *e) override {
         if (onKey && onKey(e)) return;
-        if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && !(e->modifiers() & (Qt::ShiftModifier | Qt::AltModifier))) {
-            if (onSubmit) onSubmit();
+        if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
+            // A real new line: Qt's own for Shift-Enter only breaks the one it is on, where no fence is seen.
+            if (e->modifiers() & (Qt::ShiftModifier | Qt::AltModifier)) insertPlainText(QStringLiteral("\n"));
+            else if (onSubmit) onSubmit();
+            ensureCursorVisible();
             return;
         }
         if ((e->key() == Qt::Key_Backspace || e->key() == Qt::Key_Delete) && removeTag(e->key() == Qt::Key_Backspace)) return;
+        if (surround(e->text())) return;
         QPlainTextEdit::keyPressEvent(e);
     }
     void mouseMoveEvent(QMouseEvent *e) override {
@@ -582,6 +734,44 @@ protected:
     }
 
 private:
+    // A quote or a backtick typed over a selection goes around it, which stays selected: so that three
+    // backticks can follow one another, and on several lines the third makes a block of them.
+    bool surround(const QString &mark) {
+        QTextCursor cursor = textCursor();
+        if (!cursor.hasSelection() || (mark != QLatin1String("`") && mark != QLatin1String("\"") && mark != QLatin1String("'"))) return false;
+        int from = cursor.selectionStart(), to = cursor.selectionEnd();
+        const QString all = toPlainText();
+        const bool block = mark == QLatin1String("`") && all.mid(from, to - from).contains(QLatin1Char('\n'))
+                           && all.mid(qMax(0, from - 2), qMin(2, from)) == QLatin1String("``")
+                           && all.mid(to, 2) == QLatin1String("``");
+        QString before = mark, after = mark;
+        cursor.beginEditBlock(); // one undo
+        if (block) { // the fences stand on lines of their own
+            from -= 2;
+            to += 2;
+            before = QStringLiteral("```\n");
+            after = QStringLiteral("\n```");
+            if (from > 0 && all[from - 1] != QLatin1Char('\n')) before.prepend(QLatin1Char('\n'));
+            if (to < all.size() && all[to] != QLatin1Char('\n')) after.append(QLatin1Char('\n'));
+            cursor.setPosition(to - 2);
+            cursor.setPosition(to, QTextCursor::KeepAnchor);
+            cursor.removeSelectedText();
+            to -= 2;
+            cursor.setPosition(from);
+            cursor.setPosition(from + 2, QTextCursor::KeepAnchor);
+            cursor.removeSelectedText();
+            to -= 2;
+        }
+        cursor.setPosition(to); // the end first, so that the start stays where it was
+        cursor.insertText(after);
+        cursor.setPosition(from);
+        cursor.insertText(before);
+        cursor.endEditBlock();
+        cursor.setPosition(from + int(before.size()));
+        cursor.setPosition(to + int(before.size()), QTextCursor::KeepAnchor);
+        setTextCursor(cursor);
+        return true;
+    }
     // The number of the tag drawn under this point, or 0.
     int tagAt(const QPoint &point) const {
         const QTextBlock block = cursorForPosition(point).block();
@@ -1388,7 +1578,7 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
             else if (m_running) send({{"type", "stop"}});
             return true;
         }
-        if (m_commands->isHidden()) return false;
+        if (m_commands->isHidden()) return recall(e);
         const int row = m_commands->currentRow(), count = m_commands->count();
         if (e->key() == Qt::Key_Up || e->key() == Qt::Key_Down) {
             m_commands->setCurrentRow((row + (e->key() == Qt::Key_Up ? count - 1 : 1)) % count);
@@ -1581,6 +1771,37 @@ void ChatView::voiceButton() {
     if (m_input) m_input->setPlaceholderText(hint);
 }
 
+// Up and Down go through what you have sent, as in the terminal: from the first and last lines of the box, so
+// that in a longer message they still move the cursor. What was being written comes back below the newest.
+bool ChatView::recall(const QKeyEvent *e) {
+    const bool up = e->key() == Qt::Key_Up;
+    if ((!up && e->key() != Qt::Key_Down)
+        || (e->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)))
+        return false;
+    QTextCursor cursor = m_input->textCursor();
+    if (cursor.hasSelection() || cursor.movePosition(up ? QTextCursor::Up : QTextCursor::Down)) return false;
+    // A recalled message that has been changed is a new one.
+    if (m_input->toPlainText() != m_recalled) m_recall = -1;
+    if (!up && m_recall < 0) return false;
+
+    const int back = qMin(m_recall + (up ? 1 : -1), int(m_sent.size()) - 1); // 0 is the newest
+    if (up && back <= m_recall) return false; // nothing older
+    if (m_recall < 0) m_draft = m_input->toPlainText();
+    m_recall = back;
+    m_recalled = back < 0 ? m_draft : m_sent[m_sent.size() - 1 - back];
+    m_dictated = false; // what was said before is no longer what is in the box
+    m_input->setPlainText(m_recalled);
+    m_input->moveCursor(QTextCursor::End);
+    m_commands->hide(); // a recalled /command must not take the arrows
+    return true;
+}
+
+void ChatView::remember(QString text) {
+    text = text.remove(imageTag()).trimmed(); // its pictures do not come back with it
+    // It is heard of twice, when sent and when the session shows it, and others may have been queued between.
+    if (!text.isEmpty() && !m_sent.mid(qMax<qsizetype>(0, m_sent.size() - 10)).contains(text)) m_sent << text;
+}
+
 void ChatView::submit() {
     if (m_voice == "recording" || m_voice == "transcribing") { // sent once it is written down
         m_sendHeard = true;
@@ -1605,6 +1826,8 @@ void ChatView::submit() {
     QJsonObject message{{"type", "send"}, {"text", text}, {"images", QJsonArray::fromStringList(images)}};
     if (m_dictated) message.insert("voice", true); // the agent is told that words may be misheard
     send(message);
+    remember(text);
+    m_recall = -1;
     m_dictated = false;
     m_input->clear();
     m_commands->hide();
@@ -1623,6 +1846,8 @@ void ChatView::receive(const QJsonObject &message) {
         clearTranscript();
         // Drawing hundreds of messages takes about a second, so a long session opens on its newest.
         const QJsonArray items = message.value("items").toArray();
+        for (const QJsonValue &v : items) // all of them, drawn or not
+            if (v.toObject().value("kind").toString() == QLatin1String("user")) remember(v.toObject().value("body").toString());
         constexpr qsizetype kShown = 60;
         qsizetype from = qMax<qsizetype>(0, items.size() - kShown);
         // From something you asked, so that no reply starts halfway.
@@ -1646,7 +1871,9 @@ void ChatView::receive(const QJsonObject &message) {
         m_items->activate();
         m_follow = true;
     } else if (type == QLatin1String("item")) {
-        addItem(message.value("item").toObject());
+        const QJsonObject item = message.value("item").toObject();
+        if (item.value("kind").toString() == QLatin1String("user")) remember(item.value("body").toString());
+        addItem(item);
     } else if (type == QLatin1String("delta")) {
         addDelta(message.value("text").toString());
     } else if (type == QLatin1String("ask")) {
@@ -2142,6 +2369,8 @@ void ChatView::showEarlier() {
 void ChatView::clearTranscript() {
     m_earlier.clear();
     m_exchanges.clear();
+    m_sent.clear();
+    m_recall = -1;
     m_talkTimer.start();
     m_flush.stop();
     m_live = nullptr;

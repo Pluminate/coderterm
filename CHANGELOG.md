@@ -7,6 +7,9 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 ### Added
 - askagents chat: middle-click to scroll, as in Pluminate: move the mouse up or down from the mark, and middle-click again (or Esc) to stop.
+- askagents chat: text between backticks shows as code, and lines between ``` as a code block, both as you type and in your sent messages, without showing the backticks.
+- askagents chat: with text selected in the message box, typing `, " or ' surrounds it.
+- askagents chat: the Up and Down arrows go through your earlier messages, as in the terminal.
 
 ---
 
