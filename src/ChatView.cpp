@@ -1176,7 +1176,7 @@ protected:
         }
         m_pressed = !release;
         if (release) {
-            auto *controller = area->findChild<AutoscrollController *>(Qt::FindDirectChildrenOnly);
+            auto *controller = area->findChild<AutoscrollController *>(QString(), Qt::FindDirectChildrenOnly);
             if (!controller) controller = AutoscrollController::attachScrollArea(area);
             m_active = controller;
             controller->start(area->viewport()->mapFromGlobal(mouse->globalPosition().toPoint()));
