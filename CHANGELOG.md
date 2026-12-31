@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 ---
 
 ## [Unreleased]
+### Fixed
+- askagents chat on Windows: a code block inside a numbered list no longer swallows the items after it.
+
 ### Changed
 - A new icon, which can be made out on a taskbar. On Windows it is now part of the program itself.
 

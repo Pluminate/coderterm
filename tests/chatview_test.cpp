@@ -227,6 +227,21 @@ private slots:
         QCOMPARE(input->toPlainText(), QStringLiteral("/compact"));
     }
 
+    void codeInAListItemLeavesTheRestOfTheList() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.receive(delta("1. Run:\n   ```\n   git push\n   ```\n2. Tell me:\n   ```\n   Good\n   ```\n3. Ask"));
+        QTRY_VERIFY(transcript(chat).contains("Ask"));
+        int code = 0;
+        for (QTextBrowser *text : chat.findChildren<QTextBrowser *>())
+            for (QTextBlock b = text->document()->begin(); b.isValid(); b = b.next())
+                if (b.blockFormat().hasProperty(QTextFormat::BlockCodeFence)) {
+                    ++code;
+                    QVERIFY2(b.text() == QLatin1String("git push") || b.text() == QLatin1String("Good"), qPrintable(b.text()));
+                }
+        QCOMPARE(code, 2);
+    }
+
     void enterSendsAndShiftEnterDoesNot() {
         ChatView chat(nullptr, true);
         chat.resize(900, 600);

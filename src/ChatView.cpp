@@ -139,7 +139,7 @@ public:
         const QString shown = bounded(body);
         // What you typed is shown as typed, but for the code in it.
         m_ticks = !markdown && objectName() == QLatin1String("user") && shown.contains(QLatin1Char('`'));
-        if (markdown) document()->setMarkdown(shown, QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub)
+        if (markdown) document()->setMarkdown(spacedFences(shown), QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub)
                                                         | QTextDocument::MarkdownNoHTML);
         else if (m_ticks) setTyped(shown);
         else setPlainText(shown);
@@ -358,6 +358,24 @@ private:
     QString m_body;
     bool m_markdown = false;
     bool m_ticks = false; // typed text with backticks in it
+    // Qt 6.8, which the Windows build has, makes code of the rest of a numbered list when a block in one of its
+    // items follows the item's text directly. With an empty line before the block it reads it right.
+    static QString spacedFences(const QString &markdown) {
+        static const QRegularExpression fence(QStringLiteral("^\\s*(```+|~~~+)"));
+        QStringList out;
+        QString open; // the fence of the block we are in
+        for (const QString &line : markdown.split(QLatin1Char('\n'))) {
+            const QString mark = fence.match(line).captured(1);
+            if (open.isEmpty() && !mark.isEmpty()) {
+                if (!out.isEmpty() && !out.last().trimmed().isEmpty()) out << QString();
+                open = mark;
+            } else if (!open.isEmpty() && mark.startsWith(open) && line.trimmed() == mark) {
+                open.clear();
+            }
+            out << line;
+        }
+        return out.join(QLatin1Char('\n'));
+    }
     // What is laid out of a message: enough to read, and never so much that it stalls the window.
     static QString bounded(const QString &text) {
         constexpr qsizetype kLine = 4000, kAll = 100000;
