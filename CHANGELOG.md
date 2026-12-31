@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 ---
 
 ## [Unreleased]
+### Changed
+- A new icon, which can be made out on a taskbar. On Windows it is now part of the program itself.
+
 ### Added
 - askagents chat: middle-click to scroll, as in Pluminate: move the mouse up or down from the mark, and middle-click again (or Esc) to stop.
 - askagents chat: text between backticks shows as code, and lines between ``` as a code block, both as you type and in your sent messages, without showing the backticks.
