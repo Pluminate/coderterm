@@ -35,16 +35,20 @@ Ask the user to quit PlumTerm and every running `plumcode`. PlumTerm saves its t
 
 ## 3. Back up and copy the terminal's data
 
-Set `$old` to the folder found in step 1.
+The script takes the first folder that has the data, in the order the old app used.
 
 ```powershell
 $config = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } elseif ($env:HOME) { "$env:HOME\.config" } else { "$env:USERPROFILE\.config" }
-$old = "$config\PlumTerm"
+$old = "$config\PlumTerm", "$config\TerminalPro", "$config\terminal",
+       "$env:LOCALAPPDATA\PlumTerm\.config\PlumTerm", "$env:LOCALAPPDATA\Programs\PlumTerm\.config\PlumTerm" |
+    Where-Object { (Test-Path "$_\settings.json") -or (Test-Path "$_\session.json") } | Select-Object -First 1
+if (-not $old) { throw "No terminal data found: stop and ask" }
 $new = "$config\CoderTerm"
-Copy-Item $old "$old.backup" -Recurse
-if (Test-Path "$new\settings.json") { throw "$new already has settings: ask before overwriting" }
-New-Item -ItemType Directory $new -Force | Out-Null
-"settings.json", "session.json" | ForEach-Object { if (Test-Path "$old\$_") { Copy-Item "$old\$_" $new } }
+$backup = "$env:USERPROFILE\PlumTerm-backup"
+if ((Test-Path "$new\settings.json") -or (Test-Path $backup)) { throw "$new or $backup already exists: ask before overwriting" }
+New-Item -ItemType Directory $new, $backup -Force | Out-Null
+"settings.json", "session.json" | ForEach-Object { if (Test-Path "$old\$_") { Copy-Item "$old\$_" $backup; Copy-Item "$old\$_" $new } }
+"Copied from $old"
 ```
 
 ## 4. Install CoderTerm
@@ -86,9 +90,9 @@ $entries = [Environment]::GetEnvironmentVariable("Path", "User") -split ";" | Wh
 [Environment]::SetEnvironmentVariable("Path", ($entries -join ";"), "User")
 ```
 
-Keep `<config>\PlumTerm.backup` until you are sure nothing is missing.
+Keep `%USERPROFILE%\PlumTerm-backup` until you are sure nothing is missing.
 
 ## Undo
 
-The old data is untouched until you delete it. Before step 6, start PlumTerm or `plumcode` as before. To start the
+The backup stays until you delete it. Before step 6, start PlumTerm or `plumcode` as before. To start the
 move again, delete `<config>\CoderTerm` and return to step 3.
