@@ -64,6 +64,7 @@ signals:
     void moveDragged(TerminalPane *pane, const QPoint &globalPos);
     void moveDropped(TerminalPane *pane, const QPoint &globalPos);
     void newTabRequested();
+    void settingsRequested();
     void attentionRequested(TerminalPane *pane);
     void attentionChanged(TerminalPane *pane);
 

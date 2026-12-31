@@ -1489,6 +1489,12 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
         menu->popup(m_gitMenu->mapToGlobal(QPoint(0, m_gitMenu->height())));
     });
     top->addWidget(m_gitMenu);
+    m_settingsButton = new QToolButton(header);
+    m_settingsButton->setText(QStringLiteral("⚙"));
+    m_settingsButton->setToolTip(QStringLiteral("Settings"));
+    m_settingsButton->setAccessibleName(QStringLiteral("settings"));
+    connect(m_settingsButton, &QToolButton::clicked, this, [this] { showSettings(); });
+    top->addWidget(m_settingsButton);
     m_paneButton = new QToolButton(header);
     m_paneButton->setIcon(QIcon(lineIcon(QByteArrayLiteral("<rect x='2' y='3' width='16' height='14' rx='3'/><path d='M12.5 3v14'/>"),
                                          QByteArrayLiteral("#8b919c"), 20)));
@@ -2715,7 +2721,43 @@ void ChatView::pick(const QString &what) {
         m_effort->showPopup();
     } else if (what == QLatin1String("options")) {
         showOptions();
+    } else if (what == QLatin1String("settings")) {
+        showSettings();
     }
+}
+
+void ChatView::showSettings() {
+    auto *menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->setObjectName(QStringLiteral("settingsMenu"));
+    MenuStyle::apply(menu, m_dark);
+    connect(menu->addAction(QStringLiteral("Font and appearance…")), &QAction::triggered, this, [this] { emit settingsRequested(); });
+    // What askagents keeps; an older one sends none.
+    const QJsonArray settings = m_state.value("settings").toArray();
+    if (!settings.isEmpty()) menu->addSeparator();
+    for (const QJsonValue &v : settings) {
+        const QJsonObject setting = v.toObject();
+        const QString id = setting.value("id").toString();
+        const QString label = setting.value("label").toString().replace(QLatin1Char('&'), QStringLiteral("&&"));
+        const auto change = [this, id](const QJsonValue &value) { send({{"type", "setting"}, {"id", id}, {"value", value}}); };
+        if (!setting.contains("choices")) {
+            QAction *action = menu->addAction(label);
+            action->setCheckable(true);
+            action->setChecked(setting.value("on").toBool());
+            connect(action, &QAction::toggled, this, change);
+            continue;
+        }
+        QMenu *choices = menu->addMenu(label);
+        MenuStyle::apply(choices, m_dark);
+        for (const QJsonValue &c : setting.value("choices").toArray()) {
+            const QString choice = c.toObject().value("id").toString();
+            QAction *action = choices->addAction(c.toObject().value("label").toString());
+            action->setCheckable(true);
+            action->setChecked(choice == setting.value("value").toString());
+            connect(action, &QAction::triggered, this, [change, choice] { change(choice); });
+        }
+    }
+    menu->popup(m_settingsButton->mapToGlobal(QPoint(m_settingsButton->width() - menu->sizeHint().width(), m_settingsButton->height())));
 }
 
 void ChatView::showOptions() {

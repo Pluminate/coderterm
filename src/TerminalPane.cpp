@@ -462,6 +462,7 @@ bool TerminalPane::openChat(QLocalSocket *socket) {
     m_chat->setShell([this](const QString &directory, QWidget *parent) { return makeShell(directory, parent); });
     static_cast<QVBoxLayout *>(layout())->addWidget(m_chat, 1);
     m_split->hide();
+    connect(m_chat, &ChatView::settingsRequested, this, &TerminalPane::settingsRequested);
     connect(m_chat, &ChatView::activated, this, [this] { emit activated(this); });
     connect(m_chat, &ChatView::attentionRequested, this, [this] { emit attentionRequested(this); });
     // Queued: the dialog runs its own loop, and the chat may be gone before it returns.

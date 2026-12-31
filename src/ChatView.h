@@ -63,6 +63,7 @@ signals:
     void activated(); // the user is working in here
     void closed();    // the program has gone
     void commitRequested(const QString &folder);
+    void settingsRequested(); // the terminal's own: font and appearance
     void paneResized(int width); // the side pane's edge was dragged
     void sidebarResized(int width); // and the sessions column's
     void attentionRequested();
@@ -107,6 +108,7 @@ private:
     void showCommands();
     void pick(const QString &what);
     void showOptions();
+    void showSettings();
     void askForOption();
     void confirmClose();
     void showGit();
@@ -142,6 +144,7 @@ private:
     QTimer m_talkTimer; // one rebuild for a burst of changes
     ChatPane *m_pane = nullptr;
     QToolButton *m_paneButton = nullptr;
+    QToolButton *m_settingsButton = nullptr;
     std::optional<bool> m_paneAsked; // unset: open by itself in a wide view
     QPointer<QWidget> m_confirm;      // "Close this chat?", while it is asked
     bool m_sidebarAsked = false;      // opened by hand, so it stays while there is any room

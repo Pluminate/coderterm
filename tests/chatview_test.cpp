@@ -371,6 +371,31 @@ private slots:
         QVERIFY(!sessions->item(0)->data(frame).isValid());
     }
 
+    void settingsAreChangedFromTheMenu() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        QSignalSpy sent(&chat, &ChatView::sent);
+        QSignalSpy asked(&chat, &ChatView::settingsRequested);
+        chat.receive({{"type", "state"},
+                      {"settings", QJsonArray{QJsonObject{{"id", "steps"}, {"label", "Steps"}, {"on", true}},
+                                              QJsonObject{{"id", "budget"}, {"label", "Budget"}, {"value", ""},
+                                                          {"choices", QJsonArray{QJsonObject{{"id", "saver"}, {"label", "Saver"}}}}}}}});
+        chat.receive({{"type", "pick"}, {"what", "settings"}});
+        auto *menu = chat.findChild<QMenu *>(QStringLiteral("settingsMenu"));
+        QVERIFY(menu);
+        menu->actions().at(0)->trigger(); // font and appearance
+        QCOMPARE(asked.count(), 1);
+        QAction *steps = menu->actions().at(2);
+        QVERIFY(steps->isChecked());
+        steps->trigger();
+        QJsonObject message = sent.takeLast().at(0).toJsonObject();
+        QCOMPARE(message.value("type").toString(), QStringLiteral("setting"));
+        QCOMPARE(message.value("id").toString(), QStringLiteral("steps"));
+        QCOMPARE(message.value("value").toBool(true), false);
+        menu->actions().at(3)->menu()->actions().at(0)->trigger();
+        QCOMPARE(sent.takeLast().at(0).toJsonObject().value("value").toString(), QStringLiteral("saver"));
+    }
+
     void queuedPromptsCanBeEditedAndDropped() {
         ChatView chat(nullptr, true);
         QSignalSpy sent(&chat, &ChatView::sent);

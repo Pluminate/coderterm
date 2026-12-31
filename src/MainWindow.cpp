@@ -505,6 +505,7 @@ TerminalPane *MainWindow::createPane(const QString &cwd, QWidget *parent) {
     auto *pane = new TerminalPane(cwd, parent);
     pane->setDark(m_dark);
     connect(pane, &TerminalPane::activated, this, &MainWindow::setActivePane);
+    connect(pane, &TerminalPane::settingsRequested, this, &MainWindow::openSettings, Qt::QueuedConnection);
     connect(pane, &TerminalPane::splitRequested, this, [this](TerminalPane *p, bool right) {
         if (p) setActivePane(p);
         splitActivePane(right);
