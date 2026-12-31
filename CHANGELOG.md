@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 ---
 
 ## [Unreleased]
+
+---
+
+## [1.4.0] - 2026-12-31
+### Renamed
+- PlumTerm is now **CoderTerm** (command `coderterm`), and the agent chat's tool is now **AskAgents** (command `askagents`).
+- This is a clean break: settings and saved tabs from the old name are not read. To move them, see [MIGRATION.md](MIGRATION.md).
+- The chat needs AskAgents: install it from https://github.com/Pluminate/askagents
 ### Added
 - askagents chat: the pull request in the header says how many comments it has, and how many of them by bots (robot) and people (figure),, where there is room (needs an up-to-date askagents).
 - askagents chat: right-click a session to **Close** it, or **Remove from history** one listed there, with **Undo remove** under the list for half a minute, counted down by a small pie.
