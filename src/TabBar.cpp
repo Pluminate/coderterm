@@ -411,13 +411,14 @@ TabBar::TabBar(QWidget *parent) : QFrame(parent) {
     m_mainLayout->addWidget(m_winCloseBtn, 0);
 #else
     m_settingsBtn = new QToolButton(this);
-    m_settingsBtn->setText(QStringLiteral("⚙"));
+    m_settingsBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kSettings, true, "#94a3b8"));
+    m_settingsBtn->setIconSize(QSize(16, 16));
     m_settingsBtn->setToolTip(QStringLiteral("Settings (Cmd+,)"));
     m_settingsBtn->setAutoRaise(true);
-    m_settingsBtn->setFixedSize(28, 28);
+    m_settingsBtn->setFixedSize(30, 38);
     m_settingsBtn->setStyleSheet(QStringLiteral(
-        "QToolButton { background: transparent; border: none; color: #64748b; font-size: 15px; }"
-        "QToolButton:hover { color: #e2e8f0; }"
+        "QToolButton { background: transparent; border: none; }"
+        "QToolButton:hover { background: #222222; }"
     ));
     connect(m_settingsBtn, &QToolButton::clicked, this, &TabBar::settingsRequested);
     m_mainLayout->addWidget(m_settingsBtn, 0);
@@ -465,9 +466,10 @@ void TabBar::setDark(bool dark) {
     }
 
     if (m_settingsBtn) {
+        m_settingsBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kSettings, dark, dark ? "#94a3b8" : "#475569"));
         m_settingsBtn->setStyleSheet(dark
-            ? QStringLiteral("QToolButton { background: transparent; border: none; color: #64748b; font-size: 15px; } QToolButton:hover { color: #e2e8f0; }")
-            : QStringLiteral("QToolButton { background: transparent; border: none; color: #475569; font-size: 15px; } QToolButton:hover { color: #0f172a; }"));
+            ? QStringLiteral("QToolButton { background: transparent; border: none; } QToolButton:hover { background: #222222; }")
+            : QStringLiteral("QToolButton { background: transparent; border: none; } QToolButton:hover { background: #e2e8f0; }"));
     }
 
     const QString winBtnStyle = dark

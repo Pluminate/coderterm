@@ -6,9 +6,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 ### Added
+- askagents chat: a long paste, such as a stack trace, can be compacted by a cheap model of your choice before you send it; the lines it keeps are word for word (needs an up-to-date askagents).
 - askagents chat: a sent picture stays a blue "[Image #1]" in your message, as in the box, and a click shows it.
 
 ### Fixed
+- Quitting with an askagents chat open no longer crashes.
+- Plugging in or removing a display no longer re-applies the whole theme to every pane, which could leave the window not responding.
 - askagents chat on Windows: a code block inside a numbered list no longer swallows the items after it.
 
 ### Changed

@@ -14,6 +14,7 @@ class ChatHost : public QObject {
     Q_OBJECT
 public:
     static ChatHost *instance();
+    ~ChatHost() override;
     // Empty when the socket could not be opened.
     QString serverName() const;
     // Registers a pane/host callback and returns its unique token.

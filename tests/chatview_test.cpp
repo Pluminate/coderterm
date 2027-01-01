@@ -2,6 +2,7 @@
 #include <QToolButton>
 #include <QMessageBox>
 #include "AutoscrollController.h"
+#include "ChatHost.h"
 #include "ChatPane.h"
 #include "ChatView.h"
 #include "CheckStyle.h"
@@ -20,10 +21,12 @@
 #include <QTextCursor>
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialog>
 #include <QProcess>
 #include <QStyleOptionButton>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QApplication>
 #include <QClipboard>
@@ -94,6 +97,126 @@ private slots:
         const int stopped = bar->value();
         QTest::qWait(100);
         QCOMPARE(bar->value(), stopped);
+    }
+
+    void aLongPasteCanBeCompactedAndPutBack() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        QSignalSpy sent(&chat, &ChatView::sent);
+        chat.receive({{"type", "state"}, {"compactModels", QJsonArray{QJsonObject{{"id", ""}, {"label", "Default cheap model"}},
+                                                                   QJsonObject{{"id", "agy:flash"}, {"label", "agy flash"}}}}});
+        auto *box = chat.findChild<QCheckBox *>(QStringLiteral("compactPaste"));
+        auto *model = chat.findChild<QComboBox *>(QStringLiteral("compactModel"));
+        QPlainTextEdit *input = nullptr;
+        for (auto *one : chat.findChildren<QPlainTextEdit *>())
+            if (!one->isReadOnly()) input = one;
+        QVERIFY(box && model && input);
+        QVERIFY(!box->isVisible());
+        QStringList trace;
+        for (int i = 0; i < 40; ++i) trace << QStringLiteral("at frame %1").arg(i);
+        input->setPlainText(QStringLiteral("why? "));
+        input->moveCursor(QTextCursor::End);
+        QApplication::clipboard()->setText(trace.join(QLatin1Char('\n')));
+        input->paste();
+        QVERIFY(box->isVisible() && !box->isChecked());
+        QCOMPARE(sent.count(), 0); // nothing leaves until it is ticked
+
+        model->setCurrentIndex(1);
+        box->click();
+        const QJsonObject asked = sent.takeLast().at(0).value<QJsonObject>();
+        QCOMPARE(asked.value("type").toString(), QStringLiteral("compact"));
+        QCOMPARE(asked.value("model").toString(), QStringLiteral("agy:flash"));
+        QCOMPARE(asked.value("text").toString(), trace.join(QLatin1Char('\n')));
+        QTest::keyClick(input, Qt::Key_Return); // held until the answer
+        QCOMPARE(sent.count(), 0);
+        chat.receive({{"type", "compacted"}, {"id", asked.value("id")}, {"text", "at frame 0"}});
+        QCOMPARE(input->toPlainText().trimmed(), QStringLiteral("why? at frame 0"));
+        box->click();
+        QCOMPARE(input->toPlainText().trimmed(), QStringLiteral("why? [Pasted text #1 +39 lines]"));
+
+        box->click(); // a model that fails leaves the paste as it was
+        const QJsonObject again = sent.takeLast().at(0).value<QJsonObject>();
+        chat.receive({{"type", "compacted"}, {"id", again.value("id")}, {"text", ""}, {"error", "No answer."}});
+        QVERIFY(!box->isChecked());
+        QCOMPARE(box->text(), QStringLiteral("No answer."));
+        input->clear();
+        QVERIFY(!box->isVisible());
+
+        // Default, once picked, is not undone by the model used last time.
+        const QJsonObject state{{"type", "state"}, {"compactModel", "agy:flash"},
+                                {"compactModels", QJsonArray{QJsonObject{{"id", ""}, {"label", "Default cheap model"}},
+                                                             QJsonObject{{"id", "agy:flash"}, {"label", "agy flash"}}}}};
+        chat.receive(state);
+        model->setCurrentIndex(0);
+        emit model->activated(0);
+        chat.receive(state);
+        QCOMPARE(model->currentIndex(), 0);
+
+        // Line breaks and spaces the box rewrites: the paste is still found in it.
+        QApplication::clipboard()->setText(trace.join(QLatin1Char('\r')) + QChar(QChar::Nbsp) + QStringLiteral("end"));
+        input->paste();
+        box->click();
+        const QJsonObject odd = sent.takeLast().at(0).value<QJsonObject>();
+        chat.receive({{"type", "compacted"}, {"id", odd.value("id")}, {"text", "short"}});
+        QCOMPARE(input->toPlainText().trimmed(), QStringLiteral("short"));
+    }
+
+    void aLongPasteCollapsesIntoATagAndExpandsOnSend() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        QSignalSpy sent(&chat, &ChatView::sent);
+        QPlainTextEdit *input = nullptr;
+        for (auto *one : chat.findChildren<QPlainTextEdit *>())
+            if (!one->isReadOnly()) input = one;
+        QVERIFY(input);
+
+        // Short paste stays inline.
+        QApplication::clipboard()->setText(QStringLiteral("line 1\nline 2\nline 3"));
+        input->paste();
+        QCOMPARE(input->toPlainText(), QStringLiteral("line 1\nline 2\nline 3"));
+        input->clear();
+
+        // Multi-line paste (>= 6 lines) collapses to a bracketed tag and expands on send.
+        QStringList multi;
+        for (int i = 1; i <= 8; ++i) multi << QStringLiteral("row %1").arg(i);
+        const QString multiText = multi.join(QLatin1Char('\n'));
+        input->setPlainText(QStringLiteral("check "));
+        input->moveCursor(QTextCursor::End);
+        QApplication::clipboard()->setText(multiText);
+        input->paste();
+        QCOMPARE(input->toPlainText(), QStringLiteral("check [Pasted text #1 +7 lines] "));
+
+        // Second paste (long single line >= 500 chars) gets #2 with char count.
+        const QString longLine = QString(600, QLatin1Char('x'));
+        QApplication::clipboard()->setText(longLine);
+        input->paste();
+        QCOMPARE(input->toPlainText(), QStringLiteral("check [Pasted text #1 +7 lines] [Pasted text #2 (600 chars)] "));
+
+        // Backspace removes the second tag as one unit.
+        QTest::keyClick(input, Qt::Key_Backspace);
+        QCOMPARE(input->toPlainText(), QStringLiteral("check [Pasted text #1 +7 lines] "));
+
+        // Clicking the tag opens a preview dialog with the full text.
+        QTextCursor c(input->document());
+        c.setPosition(10); // inside "[Pasted text #1 +7 lines]"
+        const QPoint inside = input->cursorRect(c).center();
+        QTest::mouseClick(input->viewport(), Qt::LeftButton, Qt::NoModifier, inside);
+        auto *preview = chat.findChild<QDialog *>(QStringLiteral("pastePreview"));
+        QVERIFY(preview);
+        auto *previewText = preview->findChild<QPlainTextEdit *>();
+        QVERIFY(previewText);
+        QCOMPARE(previewText->toPlainText(), multiText);
+        preview->close();
+
+        // Submitting expands the tag to the full pasted text.
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(sent.count(), 1);
+        const QJsonObject msg = sent.takeLast().at(0).value<QJsonObject>();
+        QCOMPARE(msg.value("type").toString(), QStringLiteral("send"));
+        QCOMPARE(msg.value("text").toString(), QStringLiteral("check ") + multiText);
+        QVERIFY(input->toPlainText().isEmpty());
     }
 
     void backticksShowAsCodeInWhatYouSent() {
@@ -1071,11 +1194,15 @@ private slots:
     void aVeryLargePasteBecomesAFile() {
         ChatView chat(nullptr, true);
         chat.show();
+        QSignalSpy sent(&chat, &ChatView::sent);
         const QString text = QString(30000, QLatin1Char('a'));
         QApplication::clipboard()->setText(text);
         chat.paste();
         auto *input = chat.findChildren<QPlainTextEdit *>().first();
-        const QString path = input->toPlainText().trimmed();
+        QCOMPARE(input->toPlainText().trimmed(), QStringLiteral("[Pasted text #1 (30000 chars)]"));
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(sent.count(), 1);
+        const QString path = sent.takeLast().at(0).value<QJsonObject>().value("text").toString().trimmed();
         QVERIFY2(path.endsWith(".txt") && path.size() < 300, qPrintable(path.left(300)));
         QFile file(path);
         QVERIFY(file.open(QIODevice::ReadOnly));
@@ -1772,6 +1899,27 @@ private slots:
         chat.receive(item("user", "fresh message"));
         users = chat.findChildren<QTextBrowser *>(QStringLiteral("user"));
         QCOMPARE(users.size(), 2);
+    }
+
+    // Quitting destroys the host with the application; a pane told of it then would call into widgets.
+    // Last: the host is a singleton, and this deletes it.
+    void hostGoesQuietly() {
+        ChatHost *host = ChatHost::instance();
+        QObject owner;
+        int told = 0;
+        bool opened = false;
+        const QString token = host->add(&owner, [&](QLocalSocket *socket) {
+            connect(socket, &QLocalSocket::disconnected, &owner, [&told] { ++told; });
+            return opened = true;
+        });
+        QLocalSocket program;
+        program.connectToServer(host->serverName());
+        QVERIFY(program.waitForConnected());
+        program.write(QJsonDocument(QJsonObject{{"type", "hello"}, {"v", 1}, {"token", token}}).toJson(QJsonDocument::Compact) + '\n');
+        QTRY_VERIFY(opened);
+        delete host;
+        QCOMPARE(told, 0);
+        QTRY_COMPARE(program.state(), QLocalSocket::UnconnectedState); // and the program still hears of it
     }
 };
 

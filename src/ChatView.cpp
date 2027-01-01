@@ -14,6 +14,7 @@
 #include <QDialogButtonBox>
 #include <QDialog>
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -73,6 +74,20 @@
 const QRegularExpression &imageTag() {
     static const QRegularExpression tag(QStringLiteral("\\[Image #(\\d{1,4})\\]"));
     return tag;
+}
+
+// "[Pasted text #1 +12 lines]" or "[Pasted text #1 (800 chars)]", as Claude Code writes it.
+const QRegularExpression &pasteTag() {
+    static const QRegularExpression tag(
+        QStringLiteral("\\[Pasted text #(\\d{1,4})(?: \\+\\d+ lines| \\(\\d+ chars\\))\\]"));
+    return tag;
+}
+
+QString formatPasteTag(int number, const QString &text) {
+    const qsizetype extraLines = text.count(QLatin1Char('\n'));
+    if (extraLines >= 5)
+        return QStringLiteral("[Pasted text #%1 +%2 lines]").arg(number).arg(extraLines);
+    return QStringLiteral("[Pasted text #%1 (%2 chars)]").arg(number).arg(text.size());
 }
 
 // A sent message is kept with its pictures named by file, and their paths listed under it. This puts it back
@@ -692,11 +707,13 @@ protected:
                 setFormat(span.from + span.ticks + span.length, span.ticks, gone);
             }
         }
-        for (auto it = imageTag().globalMatch(text); it.hasNext();) {
-            const auto match = it.next();
-            QTextCharFormat tag = format(int(match.capturedStart()));
-            tag.setForeground(QColor(0x4c, 0x8d, 0xff));
-            setFormat(int(match.capturedStart()), int(match.capturedLength()), tag);
+        for (const QRegularExpression *re : {&imageTag(), &pasteTag()}) {
+            for (auto it = re->globalMatch(text); it.hasNext();) {
+                const auto match = it.next();
+                QTextCharFormat tag = format(int(match.capturedStart()));
+                tag.setForeground(QColor(0x4c, 0x8d, 0xff));
+                setFormat(int(match.capturedStart()), int(match.capturedLength()), tag);
+            }
         }
     }
 
@@ -733,7 +750,10 @@ public:
     std::function<void()> onSubmit;
     std::function<bool(QKeyEvent *)> onKey;
     std::function<void(const QStringList &)> onFiles;
-    std::function<void(int)> onImage; // a tag was clicked: its number
+    std::function<void(int)> onImage;      // an image tag was clicked: its number
+    std::function<void(int)> onPasteClick; // a pasted-text tag was clicked: its number
+    // A long text paste: normalized text (for display/compaction) and raw clipboard text.
+    std::function<void(const QString &pasted, const QString &raw)> onPaste;
 
     // As tall as what is in it, up to twelve lines, with a little air once there is more than one.
     void fit() {
@@ -769,7 +789,10 @@ protected:
     void mouseReleaseEvent(QMouseEvent *e) override {
         QPlainTextEdit::mouseReleaseEvent(e);
         if (e->button() != Qt::LeftButton || textCursor().hasSelection()) return;
-        if (const int number = tagAt(e->position().toPoint()); number && onImage) onImage(number);
+        if (const TagHit hit = tagAt(e->position().toPoint())) {
+            if (hit.kind == TagHit::Image && onImage) onImage(hit.number);
+            else if (hit.kind == TagHit::Paste && onPasteClick) onPasteClick(hit.number);
+        }
     }
     void resizeEvent(QResizeEvent *e) override {
         QPlainTextEdit::resizeEvent(e);
@@ -782,13 +805,6 @@ protected:
         QStringList files;
         for (const QUrl &url : source->urls())
             if (url.isLocalFile()) files << url.toLocalFile();
-        // Qt takes seconds to lay out a few hundred thousand characters, so the agent is given a file instead.
-        if (files.isEmpty() && source->text().size() > 20000) {
-            QTemporaryFile file(QDir::tempPath() + QStringLiteral("/coderterm-paste-XXXXXX.txt"));
-            file.setAutoRemove(false);
-            const QByteArray text = source->text().toUtf8();
-            if (file.open() && file.write(text) == text.size() && onFiles) return onFiles({file.fileName()});
-        }
         // Office apps copy text along with a picture of it.
         if (files.isEmpty() && source->hasImage() && !source->hasText()) {
             QTemporaryFile file(QDir::tempPath() + QStringLiteral("/coderterm-image-XXXXXX.png"));
@@ -796,6 +812,18 @@ protected:
             if (file.open() && qvariant_cast<QImage>(source->imageData()).save(&file, "PNG")) files << file.fileName();
         }
         if (!files.isEmpty() && onFiles) return onFiles(files);
+        if (files.isEmpty() && source->hasText()) {
+            const QString raw = source->text();
+            QString pasted = raw;
+            pasted.replace(QLatin1String("\r\n"), QLatin1String("\n"));
+            for (const char16_t breaker : {u'\r', u'\u2028', u'\u2029'}) pasted.replace(QChar(breaker), QLatin1Char('\n'));
+            pasted.replace(QChar(QChar::Nbsp), QLatin1Char(' '));
+            const bool collapsed = pasted.size() >= 500 || pasted.count(QLatin1Char('\n')) >= 5;
+            if (collapsed && onPaste) {
+                onPaste(pasted, raw);
+                return;
+            }
+        }
         QPlainTextEdit::insertFromMimeData(source);
     }
 
@@ -838,19 +866,29 @@ private:
         setTextCursor(cursor);
         return true;
     }
-    // The number of the tag drawn under this point, or 0.
-    int tagAt(const QPoint &point) const {
+    struct TagHit {
+        enum Kind { None, Image, Paste } kind = None;
+        int number = 0;
+        explicit operator bool() const { return kind != None; }
+    };
+    // The tag drawn under this point, or none.
+    TagHit tagAt(const QPoint &point) const {
         const QTextBlock block = cursorForPosition(point).block();
-        for (auto it = imageTag().globalMatch(block.text()); it.hasNext();) {
-            const auto match = it.next();
-            QTextCursor edge(document());
-            edge.setPosition(block.position() + int(match.capturedStart()));
-            const QRect from = cursorRect(edge);
-            edge.setPosition(block.position() + int(match.capturedEnd()));
-            const QRect to = cursorRect(edge);
-            if (from.top() == to.top() && QRect(from.topLeft(), to.bottomRight()).contains(point)) return match.captured(1).toInt();
-        }
-        return 0;
+        const auto find = [&](const QRegularExpression &re, TagHit::Kind kind) -> TagHit {
+            for (auto it = re.globalMatch(block.text()); it.hasNext();) {
+                const auto match = it.next();
+                QTextCursor edge(document());
+                edge.setPosition(block.position() + int(match.capturedStart()));
+                const QRect from = cursorRect(edge);
+                edge.setPosition(block.position() + int(match.capturedEnd()));
+                const QRect to = cursorRect(edge);
+                if (from.top() == to.top() && QRect(from.topLeft(), to.bottomRight()).contains(point))
+                    return {kind, match.captured(1).toInt()};
+            }
+            return {};
+        };
+        if (const TagHit hit = find(imageTag(), TagHit::Image)) return hit;
+        return find(pasteTag(), TagHit::Paste);
     }
 
     // A tag goes as one, and so does the space that came with it.
@@ -858,16 +896,19 @@ private:
         QTextCursor cursor = textCursor();
         if (cursor.hasSelection()) return false;
         const int at = cursor.positionInBlock();
-        for (auto it = imageTag().globalMatch(cursor.block().text()); it.hasNext();) {
-            const auto match = it.next();
-            const int start = int(match.capturedStart()), end = int(match.capturedEnd());
-            const int after = cursor.block().text().mid(end, 1) == QLatin1String(" ") ? end + 1 : end;
-            if (back ? at <= start || at > after : at < start || at >= end) continue;
-            cursor.setPosition(cursor.block().position() + start);
-            cursor.setPosition(cursor.position() + after - start, QTextCursor::KeepAnchor);
-            cursor.removeSelectedText();
-            setTextCursor(cursor);
-            return true;
+        const QString line = cursor.block().text();
+        for (const QRegularExpression *re : {&imageTag(), &pasteTag()}) {
+            for (auto it = re->globalMatch(line); it.hasNext();) {
+                const auto match = it.next();
+                const int start = int(match.capturedStart()), end = int(match.capturedEnd());
+                const int after = line.mid(end, 1) == QLatin1String(" ") ? end + 1 : end;
+                if (back ? at <= start || at > after : at < start || at >= end) continue;
+                cursor.setPosition(cursor.block().position() + start);
+                cursor.setPosition(cursor.position() + after - start, QTextCursor::KeepAnchor);
+                cursor.removeSelectedText();
+                setTextCursor(cursor);
+                return true;
+            }
         }
         return false;
     }
@@ -1757,6 +1798,8 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_input->onSubmit = [this] { submit(); };
     m_input->onFiles = [this](const QStringList &files) { attach(files); };
     m_input->onImage = [this](int number) { previewImage(m_files.value(number - 1)); };
+    m_input->onPaste = [this](const QString &pasted, const QString &raw) { addPaste(pasted, raw); };
+    m_input->onPasteClick = [this](int number) { previewPaste(number); };
     m_input->onKey = [this](QKeyEvent *e) {
         if (!m_shellMode && e->text() == QLatin1String("!") && m_input->toPlainText().isEmpty()) {
             setShellMode(true);
@@ -1809,6 +1852,7 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     connect(m_input, &QPlainTextEdit::textChanged, this, [this] {
         if (m_shellMode && !m_input->toPlainText().startsWith(QLatin1Char('!'))) setShellMode(false);
         showCommands();
+        if (!m_pasteShown.isEmpty() && !m_input->toPlainText().contains(m_pasteShown)) dropPasteOffer();
     });
     connect(m_commands, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
         m_input->setPlainText(item->text() + QLatin1Char(' '));
@@ -1817,6 +1861,37 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
         focusInput();
     });
     composer->addWidget(m_input);
+
+    // Under a long paste: have a cheap model cut it down to the lines that matter, before it is sent.
+    m_pasteBar = new QWidget(m_composer);
+    auto *pasteRow = new QHBoxLayout(m_pasteBar);
+    pasteRow->setContentsMargins(0, 0, 0, 0);
+    pasteRow->setSpacing(8);
+    m_pasteCheck = new QCheckBox(m_pasteBar);
+    m_pasteCheck->setObjectName(QStringLiteral("compactPaste"));
+    m_pasteCheck->setToolTip(QStringLiteral("The pasted text is sent to the chosen model, which picks the lines to keep. "
+                                            "They stay word for word; untick to have it all back."));
+    pasteRow->addWidget(m_pasteCheck);
+    m_pasteModel = new ComboBox(m_dark, m_pasteBar);
+    m_pasteModel->setObjectName(QStringLiteral("compactModel"));
+    m_pasteModel->setToolTip(QStringLiteral("Model that compacts the paste"));
+    m_pasteModel->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    m_pasteModel->setMaximumWidth(280);
+    pasteRow->addWidget(m_pasteModel);
+    pasteRow->addStretch();
+    m_pasteBar->hide();
+    composer->addWidget(m_pasteBar);
+    connect(m_pasteCheck, &QCheckBox::toggled, this, [this](bool on) {
+        if (on) return compactPaste();
+        ++m_pasteId; // an answer on its way is not wanted
+        m_pasteBusy = false;
+        replacePaste(m_pasteInBox);
+        labelPaste();
+    });
+    connect(m_pasteModel, &QComboBox::activated, this, [this] {
+        m_pastePicked = true; // "" is a pick too: the default
+        if (m_pasteCheck->isChecked()) compactPaste(); // again, from the whole text
+    });
 
     auto *tools = new QHBoxLayout();
     tools->setSpacing(4);
@@ -1872,8 +1947,11 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_voiceClock->setInterval(500);
     connect(m_voiceClock, &QTimer::timeout, this, [this] { voiceButton(); });
     connect(m_mic, &QToolButton::clicked, this, [this] { toggleVoice(); focusInput(); });
-    connect(m_input, &QPlainTextEdit::textChanged, this, [this] { // wiped: what was spoken is gone
-        if (m_input->document()->isEmpty()) m_dictated = false;
+    connect(m_input, &QPlainTextEdit::textChanged, this, [this] { // wiped: what was spoken or pasted is gone
+        if (m_input->document()->isEmpty()) {
+            m_dictated = false;
+            m_pastes.clear();
+        }
     });
     tools->addWidget(m_mic);
     voiceButton();
@@ -2026,13 +2104,16 @@ void ChatView::submit() {
         if (m_voice == "recording") send({{"type", "voice"}, {"action", "stop"}});
         return;
     }
+    if (m_pasteBusy) return; // what would go is about to be replaced
     const QString typed = m_input->toPlainText().trimmed();
     if (typed.isEmpty()) return;
     if (m_shellMode && typed.startsWith(QLatin1Char('!'))) {
-        const QString cmd = typed.mid(1).trimmed();
-        remember(typed);
+        const QString expanded = expandPastes(typed);
+        const QString cmd = expanded.mid(1).trimmed();
+        remember(expanded);
         m_recall = -1;
         m_input->clear();
+        m_pastes.clear();
         setShellMode(false);
         if (!cmd.isEmpty()) runShell(cmd);
         return;
@@ -2050,6 +2131,7 @@ void ChatView::submit() {
         done = match.capturedEnd();
     }
     text += typed.mid(done);
+    text = expandPastes(text);
     const bool dictated = m_dictated;
     QJsonObject message{{"type", "send"}, {"text", text}, {"images", QJsonArray::fromStringList(images)}};
     if (dictated) message.insert("voice", true); // the agent is told that words may be misheard
@@ -2059,6 +2141,7 @@ void ChatView::submit() {
     m_input->clear();
     m_commands->hide();
     m_files.clear();
+    m_pastes.clear();
     m_follow = true;
     if (!m_running && m_pendingUsers.isEmpty() && !text.startsWith(QLatin1Char('/'))) {
         flushDelta();
@@ -2254,6 +2337,8 @@ void ChatView::receive(const QJsonObject &message) {
     const QString type = message.value("type").toString();
     if (type == QLatin1String("state")) {
         showState(message);
+    } else if (type == QLatin1String("compacted")) {
+        showCompacted(message);
     } else if (type == QLatin1String("side")) {
         m_pane->show(message);
         layoutForWidth();
@@ -2647,6 +2732,11 @@ void ChatView::showState(const QJsonObject &state) {
     QList<std::pair<QString, QString>> models{{QStringLiteral("Model: auto"), QString()}};
     for (const QJsonValue &v : state.value("models").toArray()) models << std::pair{v.toString(), v.toString()};
     fill(m_model, models, state.value("model").toString());
+    QList<std::pair<QString, QString>> cheap;
+    for (const QJsonValue &v : state.value("compactModels").toArray())
+        cheap << std::pair{v.toObject().value("label").toString(), v.toObject().value("id").toString()};
+    // Your pick stands; until there is one here, the one used last time.
+    fill(m_pasteModel, cheap, m_pastePicked ? m_pasteModel->currentData().toString() : state.value("compactModel").toString());
     m_effort->setCurrentIndex(qMax(0, m_effort->findData(state.value("effort").toString())));
     m_effort->setMinimumWidth(m_effort->fontMetrics().horizontalAdvance(m_effort->currentText()) + 50);
 
@@ -3175,6 +3265,131 @@ void ChatView::addStep(const QString &title) {
     m_steps->setText(QStringLiteral("%1 %2 · %3")
                          .arg(total).arg(total == 1 ? QStringLiteral("step") : QStringLiteral("steps"), parts.join(QStringLiteral(", ")))
                          .replace(QLatin1Char('&'), QStringLiteral("&&"))); // not a shortcut letter
+}
+
+void ChatView::addPaste(const QString &pasted, const QString &raw) {
+    QString sent = pasted;
+    // Qt takes seconds to lay out a few hundred thousand characters, so the agent is given a file instead.
+    if (raw.size() > 20000) {
+        QTemporaryFile file(QDir::tempPath() + QStringLiteral("/coderterm-paste-XXXXXX.txt"));
+        file.setAutoRemove(false);
+        const QByteArray bytes = raw.toUtf8();
+        if (file.open() && file.write(bytes) == bytes.size()) sent = file.fileName();
+    }
+    m_pastes.append({pasted, sent});
+    const QString tag = formatPasteTag(int(m_pastes.size()), pasted);
+    m_input->insertPlainText(tag + QLatin1Char(' '));
+    const bool lengthy = pasted.size() >= 2500 || pasted.count(QLatin1Char('\n')) >= 30;
+    if (lengthy) offerCompaction(tag, pasted);
+}
+
+QString ChatView::expandPastes(const QString &typed) const {
+    if (m_pastes.isEmpty()) return typed;
+    QString out;
+    qsizetype done = 0;
+    for (auto it = pasteTag().globalMatch(typed); it.hasNext();) {
+        const auto match = it.next();
+        const int idx = match.captured(1).toInt() - 1;
+        if (idx < 0 || idx >= m_pastes.size()) continue; // typed by hand
+        out += typed.mid(done, match.capturedStart() - done) + m_pastes.at(idx).sent;
+        done = match.capturedEnd();
+    }
+    return out + typed.mid(done);
+}
+
+void ChatView::previewPaste(int number) {
+    if (number < 1 || number > m_pastes.size()) return;
+    const PastedText &item = m_pastes.at(number - 1);
+    auto *view = new QDialog(this);
+    view->setAttribute(Qt::WA_DeleteOnClose);
+    view->setObjectName(QStringLiteral("pastePreview"));
+    const qsizetype lines = item.text.count(QLatin1Char('\n')) + 1;
+    view->setWindowTitle(QStringLiteral("Pasted text #%1 (%2 %3, %4 chars)")
+                             .arg(number)
+                             .arg(lines)
+                             .arg(lines == 1 ? QStringLiteral("line") : QStringLiteral("lines"))
+                             .arg(item.text.size()));
+    view->resize(qMin(720, qMax(420, int(window()->width() * 0.7))),
+                 qMin(540, qMax(260, int(window()->height() * 0.65))));
+    auto *layout = new QVBoxLayout(view);
+    layout->setContentsMargins(12, 12, 12, 12);
+    layout->setSpacing(8);
+    auto *text = new QPlainTextEdit(view);
+    text->setReadOnly(true);
+    constexpr qsizetype kPreviewLimit = 50000;
+    text->setPlainText(item.text.size() > kPreviewLimit
+                           ? item.text.left(kPreviewLimit) + QStringLiteral("\n… (%1 chars total)").arg(item.text.size())
+                           : item.text);
+    layout->addWidget(text, 1);
+    auto *buttons = new QHBoxLayout();
+    buttons->addStretch();
+    auto *close = new QPushButton(QStringLiteral("Close"), view);
+    close->setDefault(true);
+    connect(close, &QPushButton::clicked, view, &QDialog::close);
+    buttons->addWidget(close);
+    layout->addLayout(buttons);
+    view->open();
+}
+
+void ChatView::offerCompaction(const QString &shown, const QString &full) {
+    if (m_shellMode || m_state.value("compactModels").toArray().isEmpty()) return; // an older askagents cannot
+    dropPasteOffer();
+    m_pasteShown = m_pasteInBox = shown;
+    m_pasteFull = full;
+    labelPaste();
+    m_pasteBar->show();
+}
+
+void ChatView::dropPasteOffer() {
+    ++m_pasteId;
+    m_pasteBusy = false;
+    m_pasteShown.clear();
+    m_pasteInBox.clear();
+    m_pasteFull.clear();
+    const QSignalBlocker quiet(m_pasteCheck);
+    m_pasteCheck->setChecked(false);
+    m_pasteBar->hide();
+}
+
+void ChatView::labelPaste(const QString &problem) {
+    const auto lines = [](const QString &text) { return text.count(QLatin1Char('\n')) + 1; };
+    QString label = QStringLiteral("Compact pasted text (%1 lines)").arg(lines(m_pasteFull));
+    if (m_pasteBusy) label = QStringLiteral("Compacting… Send waits; untick to cancel");
+    else if (!problem.isEmpty()) label = problem;
+    else if (m_pasteShown != m_pasteInBox)
+        label = QStringLiteral("Compacted %1 → %2 lines").arg(lines(m_pasteFull)).arg(lines(m_pasteShown));
+    m_pasteCheck->setText(label);
+}
+
+void ChatView::compactPaste() {
+    m_pasteBusy = true;
+    labelPaste();
+    send({{"type", "compact"}, {"id", ++m_pasteId}, {"text", m_pasteFull}, {"model", m_pasteModel->currentData().toString()}});
+}
+
+void ChatView::showCompacted(const QJsonObject &message) {
+    if (!m_pasteBusy || message.value("id").toInt() != m_pasteId) return;
+    m_pasteBusy = false;
+    const QString compacted = message.value("text").toString();
+    if (compacted.isEmpty()) {
+        const QSignalBlocker quiet(m_pasteCheck);
+        m_pasteCheck->setChecked(false);
+        replacePaste(m_pasteInBox);
+        return labelPaste(message.value("error").toString());
+    }
+    replacePaste(compacted);
+    labelPaste();
+}
+
+// Puts this where the paste, or what last stood for it, is in the box.
+void ChatView::replacePaste(const QString &with) {
+    const qsizetype at = m_input->toPlainText().indexOf(m_pasteShown);
+    if (m_pasteShown.isEmpty() || at < 0 || with == m_pasteShown) return;
+    QTextCursor cursor(m_input->document());
+    cursor.setPosition(int(at));
+    cursor.setPosition(int(at + m_pasteShown.size()), QTextCursor::KeepAnchor);
+    m_pasteShown = with; // first: the change to the box is looked at for it
+    cursor.insertText(with);
 }
 
 void ChatView::attach(const QStringList &files) {

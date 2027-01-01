@@ -28,6 +28,13 @@ ChatHost::ChatHost(QObject *parent) : QObject(parent), m_server(new QLocalServer
     });
 }
 
+// It goes with the application, and closing a socket then must not tell a chat its program has left:
+// the pane would answer with widget calls on an application that is half gone.
+ChatHost::~ChatHost() {
+    const auto sockets = m_server->findChildren<QLocalSocket *>();
+    for (QLocalSocket *socket : sockets) socket->blockSignals(true);
+}
+
 QString ChatHost::serverName() const { return m_server->isListening() ? m_server->fullServerName() : QString(); }
 
 QString ChatHost::add(QObject *owner, std::function<bool(QLocalSocket *)> onOpen) {

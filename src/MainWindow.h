@@ -78,6 +78,8 @@ private:
     void setupShortcuts();
     void setupMenuBar();
     void applyTheme(bool dark);
+    void applyWindowStyle();
+    void applyWindowFrame();
 #if !defined(Q_OS_MACOS) && !defined(Q_OS_WIN)
     Qt::Edges resizeEdgesAt(const QPoint &localPos) const;
     void updateResizeCursor(Qt::Edges edges);

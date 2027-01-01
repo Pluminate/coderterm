@@ -15,6 +15,7 @@
 
 class ComboBox;
 class QFrame;
+class QCheckBox;
 class QLabel;
 class QHBoxLayout;
 class QLineEdit;
@@ -115,6 +116,15 @@ private:
     void showEarlier(); // the messages a long session was opened without
     ChatText *text(const QString &body, bool markdown, const char *name);
     void attach(const QStringList &files);
+    void addPaste(const QString &pasted, const QString &raw);
+    QString expandPastes(const QString &typed) const;
+    void previewPaste(int number);
+    void offerCompaction(const QString &shown, const QString &full); // a long paste went into the box
+    void dropPasteOffer();
+    void labelPaste(const QString &problem = {});
+    void compactPaste();
+    void showCompacted(const QJsonObject &message);
+    void replacePaste(const QString &with);
     void previewImage(const QString &path);
     void readRepo();
     void showCommands();
@@ -238,6 +248,15 @@ private:
     QLabel *m_shellBadge = nullptr;
     bool m_shellMode = false;
     ChatInput *m_input = nullptr;
+    QWidget *m_pasteBar = nullptr;
+    QCheckBox *m_pasteCheck = nullptr;
+    ComboBox *m_pasteModel = nullptr;
+    // The long paste offered for compaction: what stands for it now, what stood for it at first
+    // (itself, or the file it was saved as), and all of it.
+    QString m_pasteShown, m_pasteInBox, m_pasteFull;
+    int m_pasteId = 0;
+    bool m_pasteBusy = false;
+    bool m_pastePicked = false; // a model was chosen here
     QStringList m_sent;           // what the arrows go through, oldest first
     int m_recall = -1;            // how far back in what was sent; -1 when not looking
     QString m_recalled, m_draft;  // what was put in the box, and what it replaced
@@ -251,6 +270,11 @@ private:
     QJsonObject m_state;
     QJsonArray m_shownQueue;
     QStringList m_files;
+    struct PastedText {
+        QString text; // full normalized text, shown on click
+        QString sent; // what replaces the tag on submit (text, or a temp file path when huge)
+    };
+    QList<PastedText> m_pastes;
     QPointer<ChatText> m_live; // the reply being written
     QString m_liveText;
     QTimer m_flush;

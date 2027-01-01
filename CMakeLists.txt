@@ -119,7 +119,7 @@ tp_qt_test(terminal_screen_test)
 tp_qt_test(terminalview_test)
 qt_add_executable(chatview_test tests/chatview_test.cpp src/ChatView.cpp src/ChatView.h src/ComboBox.h src/MenuStyle.cpp
   src/CodeSearch.cpp src/FilePreview.cpp src/FilePreview.h src/PluminateLink.cpp engine/qt/FileLinks.cpp
-  src/AutoscrollController.cpp src/AutoscrollController.h)
+  src/AutoscrollController.cpp src/AutoscrollController.h src/ChatHost.cpp src/ChatHost.h)
 target_include_directories(chatview_test PRIVATE src engine/qt)
 target_link_libraries(chatview_test PRIVATE coderterm_chat_ui Qt6::Widgets Qt6::Network Qt6::Svg Qt6::Test)
 if(APPLE)

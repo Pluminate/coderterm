@@ -1009,24 +1009,17 @@ void MainWindow::keyPressEvent(QKeyEvent *e) {
     QMainWindow::keyPressEvent(e);
 }
 
-void MainWindow::applyTheme(bool dark) {
-    m_dark = dark;
-    const QJsonObject look = CoreBridge::settings().toObject();
-    TextFont::set(look.value(QStringLiteral("fontFamily")).toString(), look.value(QStringLiteral("fontSize")).toInt());
-    MenuStyle::instance()->setProperty("dark", dark);
-    if (m_chevronMenu) {
-        MenuStyle::apply(m_chevronMenu, dark);
-    }
+void MainWindow::applyWindowStyle() {
 #ifdef Q_OS_WIN
     const QString centralBorder = isMaximized()
         ? QStringLiteral("#tpCentral { border: none; }")
-        : (dark
+        : (m_dark
             ? QStringLiteral("#tpCentral { border: 1px solid #2e323b; }")
             : QStringLiteral("#tpCentral { border: 1px solid #cbd5e1; }"));
 #else
     const QString centralBorder = QStringLiteral("#tpCentral { border: none; }");
 #endif
-    setStyleSheet((dark
+    setStyleSheet((m_dark
         ? QStringLiteral(
             "QMainWindow { background-color: #000000; }"
             "QMenuBar { background-color: #111111; color: #dfe1e5; border-bottom: 1px solid #222222; }"
@@ -1043,16 +1036,31 @@ void MainWindow::applyTheme(bool dark) {
             "QMenuBar::item:pressed { background-color: #bfdbfe; color: #0f172a; }"
             "QSplitter::handle { background-color: #e2e8f0; }"
             "QSplitter::handle:hover { background-color: #0284c7; }")) + centralBorder);
+}
 
+// The part of the theme the window's state bears on.
+void MainWindow::applyWindowFrame() {
 #ifdef Q_OS_WIN
-    applyWindowsTitleBarTheme(this, dark);
+    applyWindowsTitleBarTheme(this, m_dark);
 #elif defined(Q_OS_MACOS)
     if (testAttribute(Qt::WA_WState_Created)) {
-        applyMacTitleBar(this, dark);
+        applyMacTitleBar(this, m_dark);
     }
 #else
     updateWindowBorder();
 #endif
+}
+
+void MainWindow::applyTheme(bool dark) {
+    m_dark = dark;
+    const QJsonObject look = CoreBridge::settings().toObject();
+    TextFont::set(look.value(QStringLiteral("fontFamily")).toString(), look.value(QStringLiteral("fontSize")).toInt());
+    MenuStyle::instance()->setProperty("dark", dark);
+    if (m_chevronMenu) {
+        MenuStyle::apply(m_chevronMenu, dark);
+    }
+    applyWindowStyle();
+    applyWindowFrame();
     if (m_tabBar) {
         m_tabBar->setDark(dark);
     }
@@ -1074,7 +1082,11 @@ void MainWindow::changeEvent(QEvent *e) {
 #elif !defined(Q_OS_WIN)
         updateResizeCursor({});
 #endif
-        applyTheme(m_dark);
+        // Not applyTheme: restyling every pane held the window up when a display change moved it.
+#ifdef Q_OS_WIN
+        applyWindowStyle(); // the border goes when maximized
+#endif
+        applyWindowFrame();
     }
     else if (e->type() == QEvent::ActivationChange && isActiveWindow() && m_activePane) {
         // Re-assert focus on the active pane so the cursor shows solid and blinks.
