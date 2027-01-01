@@ -129,13 +129,58 @@ private slots:
 
     void tabAttention() {
         TabBar bar;
-        const int a = bar.addTab(QStringLiteral("a"));
-        const int b = bar.addTab(QStringLiteral("b"));
+        bar.resize(600, 38);
+        bar.show();
+        const int a = bar.addTab(QStringLiteral("Tab 1"));
+        const int b = bar.addTab(QStringLiteral("Tab 2"));
+        QCoreApplication::processEvents();
+
+        auto *tabA = bar.findChildren<TabItem *>().at(0);
+        auto *dotA = tabA->findChild<QWidget *>(QStringLiteral("tabStatusDot"));
+        auto *labelA = tabA->findChild<QLabel *>();
+        QVERIFY(dotA && labelA);
+        QVERIFY(!dotA->isVisible());
+
+        // Done / attention state: solid green dot right next to the title text.
         bar.setTabAttention(a, true);
+        QCoreApplication::processEvents();
         QVERIFY(bar.tabHasAttention(a));
         QVERIFY(!bar.tabHasAttention(b));
+        QVERIFY(!bar.tabIsRunning(a));
+        QVERIFY(dotA->isVisible());
+
+        const int gap = labelA->geometry().left() - dotA->geometry().right();
+        QVERIFY2(gap >= 0 && gap <= 12, qPrintable(QStringLiteral("Expected dot next to title, got gap=%1").arg(gap)));
+
+        const QImage doneImg = dotA->grab().toImage();
+        const QColor donePx = doneImg.pixelColor(doneImg.width() / 2, doneImg.height() / 2);
+        QVERIFY2(donePx.green() > donePx.red() && donePx.green() > donePx.blue(),
+                 qPrintable(QStringLiteral("Expected green done dot, got %1").arg(donePx.name())));
+
+        // Running state: amber/orange dot (takes precedence over done).
+        bar.setTabRunning(a, true);
+        QCoreApplication::processEvents();
+        QVERIFY(bar.tabIsRunning(a));
+        QVERIFY(dotA->isVisible());
+        const QImage runImg = dotA->grab().toImage();
+        const QColor runPx = runImg.pixelColor(runImg.width() / 2, runImg.height() / 2);
+        QVERIFY2(runPx.red() > runPx.green() && runPx.green() > runPx.blue(),
+                 qPrintable(QStringLiteral("Expected orange running dot, got %1").arg(runPx.name())));
+
+        // Clearing running while attention is still set returns to solid green.
+        bar.setTabRunning(a, false);
+        QCoreApplication::processEvents();
+        QVERIFY(!bar.tabIsRunning(a));
+        QVERIFY(dotA->isVisible());
+        const QImage backToDone = dotA->grab().toImage();
+        const QColor backPx = backToDone.pixelColor(backToDone.width() / 2, backToDone.height() / 2);
+        QVERIFY(backPx.green() > backPx.red());
+
+        // Clearing attention hides the dot.
         bar.setTabAttention(a, false);
+        QCoreApplication::processEvents();
         QVERIFY(!bar.tabHasAttention(a));
+        QVERIFY(!dotA->isVisible());
     }
 
     void wideCharsAndTrueColor() {

@@ -130,6 +130,56 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!failed.isEmpty(), 5000);
         PluminateLink::setLauncher({});
     }
+
+    void openInPluminateUsesCurrentProjectFolder() {
+        QTemporaryDir workspace;
+        QVERIFY(workspace.isValid());
+        QDir(workspace.path()).mkpath(QStringLiteral("sub/deep"));
+        const QString file = workspace.filePath(QStringLiteral("sub/deep/notes.txt"));
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("hello\nworld\n");
+        f.close();
+
+        PluminateLink::setLauncher({[] { return true; }, [] { return true; }});
+        QByteArray request;
+        QLocalServer server;
+        connect(&server, &QLocalServer::newConnection, this, [&] {
+            QLocalSocket *socket = server.nextPendingConnection();
+            connect(socket, &QLocalSocket::readyRead, socket, [&, socket] {
+                if (!socket->canReadLine()) return;
+                request = socket->readLine();
+                socket->write("ok\n");
+            });
+        });
+        qputenv("USER", "preview-project-test");
+        QLocalServer::removeServer(PluminateLink::serverName());
+        QVERIFY(server.listen(PluminateLink::serverName()));
+
+        FilePreview preview(true);
+        preview.projectDirectory = [&] { return workspace.path(); };
+        preview.openFile(file, 2);
+        auto *ide = preview.findChild<QPushButton *>("previewIde");
+        QVERIFY(ide);
+        ide->click();
+
+        QTRY_VERIFY_WITH_TIMEOUT(!request.isEmpty(), 5000);
+        const QJsonObject sent = QJsonDocument::fromJson(request).object();
+        QCOMPARE(sent.value("path").toString(), QFileInfo(file).absoluteFilePath());
+        QCOMPARE(sent.value("line").toInt(), 2);
+        QCOMPARE(sent.value("project").toString(), QDir::cleanPath(QFileInfo(workspace.path()).absoluteFilePath()));
+
+        // A file outside the current folder falls back to its own Git repository.
+        request.clear();
+        preview.openFile(m_tmp.filePath(QStringLiteral("app/Config.kt")), 3);
+        ide->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!request.isEmpty(), 5000);
+        const QJsonObject outside = QJsonDocument::fromJson(request).object();
+        QCOMPARE(outside.value("project").toString(), QDir::cleanPath(QFileInfo(m_tmp.path()).absoluteFilePath()));
+
+        server.close();
+        PluminateLink::setLauncher({});
+    }
 };
 
 QTEST_MAIN(PreviewTest)

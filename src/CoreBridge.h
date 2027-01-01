@@ -74,6 +74,7 @@ inline QJsonValue push(const QString &cwd, bool pullFirst) { return detail::take
 }
 
 // --- ai ---
+inline bool hasAskAgents() { return tp_has_askagents() == 1; }
 inline QJsonValue askAI(const QString &token, const QString &prompt) {
     return detail::takeJson(tp_ask_ai(detail::u8(token), detail::u8(prompt)));
 }

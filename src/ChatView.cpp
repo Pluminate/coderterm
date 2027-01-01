@@ -48,6 +48,8 @@
 #include <QPixmap>
 #include <QIcon>
 #include <QStyledItemDelegate>
+#include <QSignalBlocker>
+#include <QTabBar>
 #include <QTemporaryFile>
 #include <QTextBlock>
 #include <QTextBrowser>
@@ -1032,6 +1034,53 @@ public:
     }
 };
 
+constexpr int AgentEnabledRole = Qt::UserRole + 1;
+
+// An agent row in the Agent dropdown, with an On/Off toggle button on the right.
+class AgentDelegate : public QStyledItemDelegate {
+public:
+    static constexpr int kButtonW = 36;
+    static constexpr int kButtonH = 20;
+    static constexpr int kButtonMargin = 8;
+    static constexpr int kButtonSpace = kButtonW + kButtonMargin * 2;
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    static QRect toggleRect(const QRect &row) {
+        return QRect(row.right() - kButtonW - kButtonMargin, row.center().y() - kButtonH / 2, kButtonW, kButtonH);
+    }
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        QStyleOptionViewItem o = option;
+        initStyleOption(&o, index);
+        const bool hasToggle = !index.data(Qt::UserRole).toString().isEmpty();
+        const bool on = !hasToggle || index.data(AgentEnabledRole).toBool();
+        if (!on) {
+            QColor muted = o.palette.color(QPalette::Text);
+            muted.setAlpha(120);
+            o.palette.setColor(QPalette::Text, muted);
+        }
+        QStyle *style = o.widget ? o.widget->style() : QApplication::style();
+        style->drawControl(QStyle::CE_ItemViewItem, &o, painter, o.widget);
+        if (!hasToggle) return;
+
+        const QRect btn = toggleRect(o.rect);
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        const QColor fill = on ? QColor(QStringLiteral("#16a34a")) : QColor(128, 128, 128, 70);
+        const QColor border = on ? QColor(QStringLiteral("#22c55e")) : QColor(148, 163, 184, 120);
+        painter->setBrush(fill);
+        painter->setPen(QPen(border, 1));
+        painter->drawRoundedRect(btn, kButtonH / 2.0, kButtonH / 2.0);
+        QFont f = o.font;
+        f.setPixelSize(11);
+        f.setWeight(QFont::DemiBold);
+        painter->setFont(f);
+        painter->setPen(on ? QColor(Qt::white) : o.palette.color(QPalette::Text));
+        painter->drawText(btn, Qt::AlignCenter, on ? QStringLiteral("On") : QStringLiteral("Off"));
+        painter->restore();
+    }
+};
+
 } // namespace
 
 namespace {
@@ -1316,6 +1365,11 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
                     if (m_sessions->item(i)->data(Qt::UserRole).toString() == id) return renameRow(m_sessions->item(i));
             });
         }
+        if (m_state.value("fork").toBool()) {
+            connect(menu.addAction(QStringLiteral("Fork")), &QAction::triggered, this, [this, id] {
+                send({{"type", "forkSession"}, {"id", id}});
+            });
+        }
         if (item->data(CrossRole).toBool()) { // as the row's ×: not while it is working
             connect(menu.addAction(open ? QStringLiteral("Close") : QStringLiteral("Remove from history")), &QAction::triggered,
                     this, [this, id, open, title = item->text()] { dismiss(id, title, open); });
@@ -1363,7 +1417,7 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     column->setSpacing(0);
     root->addWidget(main, 1);
 
-    m_pane = new ChatPane([this](const QString &diff) { return diffHtml(diff, m_dark); }, this);
+    m_pane = new ChatPane([this](const QString &diff) { return diffHtml(diff, m_dark); }, this, m_layoutOptions);
     m_pane->hide();
     root->addWidget(m_pane);
     m_pane->resize = [this](int asked) {
@@ -1384,6 +1438,74 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
         m_scroll->verticalScrollBar()->setValue(row->y());
     };
 
+    // Compact top session tab strip (shown when narrower than sidebarThresholdPx or when sidebar is hidden)
+    m_sessionTabsBar = new QWidget(main);
+    m_sessionTabsBar->setObjectName(QStringLiteral("sessionTabsBar"));
+    m_sessionTabsBar->setAttribute(Qt::WA_StyledBackground);
+    auto *tabStrip = new QHBoxLayout(m_sessionTabsBar);
+    tabStrip->setContentsMargins(6, 4, 6, 0);
+    tabStrip->setSpacing(4);
+    m_sessionTabs = new QTabBar(m_sessionTabsBar);
+    m_sessionTabs->setObjectName(QStringLiteral("sessionTabs"));
+    m_sessionTabs->setDocumentMode(true);
+    m_sessionTabs->setDrawBase(false);
+    m_sessionTabs->setExpanding(false);
+    m_sessionTabs->setUsesScrollButtons(true);
+    m_sessionTabs->setElideMode(Qt::ElideRight);
+    m_sessionTabs->setIconSize(QSize(14, 14));
+    m_sessionTabs->installEventFilter(this);
+    m_sessionTabs->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_sessionTabs, &QTabBar::tabBarClicked, this, [this](int index) {
+        if (index < 0) return;
+        const QString id = m_sessionTabs->tabData(index).toString();
+        if (!id.isEmpty()) send({{"type", "open"}, {"id", id}});
+        m_hold.start();
+        if (!m_rename) focusInput();
+    });
+    connect(m_sessionTabs, &QTabBar::customContextMenuRequested, this, [this](const QPoint &at) {
+        const int idx = m_sessionTabs->tabAt(at);
+        if (idx < 0 || idx >= m_tabRows.size()) return;
+        const QJsonObject row = m_tabRows[idx].toObject();
+        const QString id = row.value("id").toString();
+        const QString title = row.value("title").toString();
+        QMenu menu(this);
+        MenuStyle::apply(&menu, m_dark);
+        if (m_state.value("rename").toBool()) {
+            connect(menu.addAction(QStringLiteral("Rename")), &QAction::triggered, this, [this, idx] { renameTab(idx); });
+        }
+        if (m_state.value("fork").toBool()) {
+            connect(menu.addAction(QStringLiteral("Fork")), &QAction::triggered, this, [this, id] {
+                send({{"type", "forkSession"}, {"id", id}});
+            });
+        }
+        if (row.value("cross").toBool()) {
+            connect(menu.addAction(QStringLiteral("Close")), &QAction::triggered, this, [this, id, title] { dismiss(id, title, true); });
+        }
+        if (menu.isEmpty()) return;
+        menu.exec(m_sessionTabs->mapToGlobal(at));
+    });
+    tabStrip->addWidget(m_sessionTabs, 1);
+    m_newTabButton = new QToolButton(m_sessionTabsBar);
+    m_newTabButton->setObjectName(QStringLiteral("newSessionTab"));
+    m_newTabButton->setAccessibleName(QStringLiteral("newSession"));
+    m_newTabButton->setText(QStringLiteral("+"));
+    m_newTabButton->setToolTip(QStringLiteral("New chat"));
+    m_newTabButton->setCursor(Qt::PointingHandCursor);
+    m_newTabButton->setFocusPolicy(Qt::NoFocus);
+    connect(m_newTabButton, &QToolButton::clicked, this, [this] { send({{"type", "new"}}); focusInput(); });
+    tabStrip->addWidget(m_newTabButton);
+    m_historyButton = new QToolButton(m_sessionTabsBar);
+    m_historyButton->setObjectName(QStringLiteral("historyButton"));
+    m_historyButton->setAccessibleName(QStringLiteral("history"));
+    m_historyButton->setText(QStringLiteral("History"));
+    m_historyButton->setToolTip(QStringLiteral("Past sessions"));
+    m_historyButton->setCursor(Qt::PointingHandCursor);
+    m_historyButton->setFocusPolicy(Qt::NoFocus);
+    connect(m_historyButton, &QToolButton::clicked, this, [this] { showHistoryMenu(); });
+    tabStrip->addWidget(m_historyButton);
+    m_sessionTabsBar->hide();
+    column->addWidget(m_sessionTabsBar);
+
     // Header
     auto *header = new QWidget(main);
     header->setObjectName(QStringLiteral("header"));
@@ -1402,6 +1524,10 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_sidebarButton->setText(QStringLiteral("☰"));
     m_sidebarButton->setToolTip(QStringLiteral("Sessions"));
     connect(m_sidebarButton, &QToolButton::clicked, this, [this] {
+        if (width() < m_layoutOptions.sidebarThresholdPx) {
+            showHistoryMenu();
+            return;
+        }
         m_wantSidebar = m_sidebarAsked = m_sidebar->isHidden();
         layoutForWidth();
     });
@@ -1567,10 +1693,10 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_status = new QLabel(m_statusBar);
     m_status->setObjectName(QStringLiteral("muted"));
     status->addWidget(m_status, 1);
-    auto *stop = new QPushButton(QStringLiteral("■  Stop"), m_statusBar);
-    stop->setObjectName(QStringLiteral("plain"));
-    connect(stop, &QPushButton::clicked, this, [this] { send({{"type", "stop"}}); });
-    status->addWidget(stop);
+    m_stop = new QPushButton(QStringLiteral("■  Stop"), m_statusBar);
+    m_stop->setObjectName(QStringLiteral("plain"));
+    connect(m_stop, &QPushButton::clicked, this, [this] { send({{"type", "stop"}}); });
+    status->addWidget(m_stop);
     m_statusBar->hide();
     stack->addWidget(m_statusBar);
 
@@ -1600,7 +1726,7 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
         button->setAutoDefault(false);
         connect(button, &QPushButton::clicked, this, [this, yes] {
             m_ask->hide();
-            m_statusBar->setVisible(m_running);
+            updateStatusBar();
             QJsonObject reply{{"type", "answer"}, {"yes", yes}};
             if (!m_askId.isEmpty()) reply.insert("id", m_askId); // that request and no other
             send(reply);
@@ -1621,13 +1747,21 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     auto *composer = new QVBoxLayout(m_composer);
     composer->setContentsMargins(10, 8, 8, 8);
     composer->setSpacing(6);
+    m_shellBadge = new QLabel(QStringLiteral("Shell · Enter to run · Esc to exit"), m_composer);
+    m_shellBadge->setObjectName(QStringLiteral("shellBadge"));
+    m_shellBadge->hide();
+    composer->addWidget(m_shellBadge);
     m_input = new ChatInput(m_composer);
-    m_input->setPlaceholderText(QStringLiteral("Ask anything…"));
+    m_input->setPlaceholderText(QStringLiteral("Ask anything… (! to run a shell command)"));
     m_input->installEventFilter(this);
     m_input->onSubmit = [this] { submit(); };
     m_input->onFiles = [this](const QStringList &files) { attach(files); };
     m_input->onImage = [this](int number) { previewImage(m_files.value(number - 1)); };
     m_input->onKey = [this](QKeyEvent *e) {
+        if (!m_shellMode && e->text() == QLatin1String("!") && m_input->toPlainText().isEmpty()) {
+            setShellMode(true);
+            return false; // let '!' be inserted so Backspace naturally exits shell mode
+        }
         // Ctrl+R records, as in the terminal; on a Mac that is Control, not Command.
 #ifdef Q_OS_MACOS
         const Qt::KeyboardModifier control = Qt::MetaModifier;
@@ -1644,6 +1778,12 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
             return true;
         }
         if (e->key() == Qt::Key_Escape) {
+            if (m_shellMode) {
+                const QString cur = m_input->toPlainText();
+                if (cur.startsWith(QLatin1Char('!'))) m_input->setPlainText(cur.mid(1));
+                setShellMode(false);
+                return true;
+            }
             if (!m_commands->isHidden()) m_commands->hide();
             else if (m_running) send({{"type", "stop"}});
             return true;
@@ -1666,7 +1806,10 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
         }
         return false;
     };
-    connect(m_input, &QPlainTextEdit::textChanged, this, [this] { showCommands(); });
+    connect(m_input, &QPlainTextEdit::textChanged, this, [this] {
+        if (m_shellMode && !m_input->toPlainText().startsWith(QLatin1Char('!'))) setShellMode(false);
+        showCommands();
+    });
     connect(m_commands, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
         m_input->setPlainText(item->text() + QLatin1Char(' '));
         m_input->moveCursor(QTextCursor::End);
@@ -1703,6 +1846,9 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
         return box;
     };
     m_agent = combo(QStringLiteral("cli"), QStringLiteral("Agent"));
+    m_agent->setItemDelegate(new AgentDelegate(m_agent));
+    m_agent->setExtraPopupWidth(AgentDelegate::kButtonSpace);
+    m_agent->view()->viewport()->installEventFilter(this);
     m_model = combo(QStringLiteral("model"), QStringLiteral("Model"));
     m_effort = combo(QStringLiteral("effort"), QStringLiteral("Effort"));
     for (const char *level : {"auto", "low", "medium", "high", "xhigh", "max"})
@@ -1770,8 +1916,10 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
 // A microphone in the given color, or with none the square that stops a recording.
 
 void ChatView::send(const QJsonObject &message) {
-    if (m_socket && m_socket->state() == QLocalSocket::ConnectedState)
+    if (m_socket && m_socket->state() == QLocalSocket::ConnectedState) {
         m_socket->write(QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n');
+        m_socket->flush();
+    }
     emit sent(message);
 }
 
@@ -1880,6 +2028,15 @@ void ChatView::submit() {
     }
     const QString typed = m_input->toPlainText().trimmed();
     if (typed.isEmpty()) return;
+    if (m_shellMode && typed.startsWith(QLatin1Char('!'))) {
+        const QString cmd = typed.mid(1).trimmed();
+        remember(typed);
+        m_recall = -1;
+        m_input->clear();
+        setShellMode(false);
+        if (!cmd.isEmpty()) runShell(cmd);
+        return;
+    }
     // Only the pictures still named go, so that "[Image #2]" is the second one sent.
     QStringList images;
     QString text;
@@ -1893,9 +2050,9 @@ void ChatView::submit() {
         done = match.capturedEnd();
     }
     text += typed.mid(done);
+    const bool dictated = m_dictated;
     QJsonObject message{{"type", "send"}, {"text", text}, {"images", QJsonArray::fromStringList(images)}};
-    if (m_dictated) message.insert("voice", true); // the agent is told that words may be misheard
-    send(message);
+    if (dictated) message.insert("voice", true); // the agent is told that words may be misheard
     remember(text);
     m_recall = -1;
     m_dictated = false;
@@ -1903,6 +2060,194 @@ void ChatView::submit() {
     m_commands->hide();
     m_files.clear();
     m_follow = true;
+    if (!m_running && m_pendingUsers.isEmpty() && !text.startsWith(QLatin1Char('/'))) {
+        flushDelta();
+        m_live = nullptr;
+        m_steps = nullptr;
+        addUserBubble(text, images, dictated);
+        m_pendingUsers.append({text, images, dictated});
+    }
+    send(message);
+}
+
+void ChatView::setShellMode(bool on) {
+    if (m_shellMode == on) return;
+    m_shellMode = on;
+    m_shellBadge->setVisible(on);
+    m_composer->setProperty("shell", on);
+    m_send->setProperty("shell", on);
+    m_send->setText(on ? QStringLiteral("Run  ↵") : QStringLiteral("Send  ↵"));
+    m_composer->style()->unpolish(m_composer);
+    m_composer->style()->polish(m_composer);
+    m_input->style()->unpolish(m_input);
+    m_input->style()->polish(m_input);
+    m_send->style()->unpolish(m_send);
+    m_send->style()->polish(m_send);
+}
+
+void ChatView::runShell(const QString &command) {
+    QString cwd = m_state.value("directory").toString();
+    if (cwd.isEmpty()) cwd = m_directory;
+
+    auto *card = new QFrame(this);
+    card->setObjectName(QStringLiteral("shellCard"));
+    auto *lay = new QVBoxLayout(card);
+    lay->setContentsMargins(10, 8, 10, 8);
+    lay->setSpacing(6);
+
+    auto *header = new QHBoxLayout();
+    header->setSpacing(6);
+    auto *cmdLabel = new QLabel(QStringLiteral("$ ") + command, card);
+    cmdLabel->setObjectName(QStringLiteral("shellCmd"));
+    cmdLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    cmdLabel->setWordWrap(true);
+    if (!cwd.isEmpty()) cmdLabel->setToolTip(QStringLiteral("%1\n(in %2)").arg(command, cwd));
+    header->addWidget(cmdLabel, 1);
+
+    auto *status = new QLabel(QStringLiteral("Running…"), card);
+    status->setObjectName(QStringLiteral("shellStatus"));
+    header->addWidget(status);
+
+    auto *stopBtn = new QToolButton(card);
+    stopBtn->setObjectName(QStringLiteral("copyCode"));
+    stopBtn->setText(QStringLiteral("Stop"));
+    stopBtn->setCursor(Qt::PointingHandCursor);
+    header->addWidget(stopBtn);
+
+    auto *copyBtn = new QToolButton(card);
+    copyBtn->setObjectName(QStringLiteral("copyCode"));
+    copyBtn->setText(QStringLiteral("Copy"));
+    copyBtn->setCursor(Qt::PointingHandCursor);
+    copyBtn->hide();
+    header->addWidget(copyBtn);
+
+    auto *askBtn = new QToolButton(card);
+    askBtn->setObjectName(QStringLiteral("copyCode"));
+    askBtn->setText(QStringLiteral("Ask AI"));
+    askBtn->setToolTip(QStringLiteral("Insert this command and its output into the chat box"));
+    askBtn->setCursor(Qt::PointingHandCursor);
+    askBtn->hide();
+    header->addWidget(askBtn);
+
+    lay->addLayout(header);
+
+    auto *out = new QPlainTextEdit(card);
+    out->setObjectName(QStringLiteral("shellOutput"));
+    out->setReadOnly(true);
+    out->setLineWrapMode(QPlainTextEdit::NoWrap);
+    out->hide();
+    lay->addWidget(out);
+
+    append(card);
+    m_follow = true;
+    QTimer::singleShot(0, this, [this] {
+        if (m_follow && m_scroll) m_scroll->verticalScrollBar()->setValue(m_scroll->verticalScrollBar()->maximum());
+    });
+
+    auto *proc = new QProcess(card);
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+    if (!cwd.isEmpty() && QDir(cwd).exists()) proc->setWorkingDirectory(cwd);
+
+    auto started = std::make_shared<qint64>(QDateTime::currentMSecsSinceEpoch());
+    auto exitCodeRef = std::make_shared<int>(0);
+
+    auto fitOutput = [out] {
+        const int lines = qBound(1, out->document()->blockCount(), 14);
+        const int lineH = out->fontMetrics().lineSpacing();
+        out->setFixedHeight(qMin(220, lines * lineH + 14));
+    };
+
+    connect(stopBtn, &QToolButton::clicked, proc, [proc] {
+        if (proc->state() == QProcess::NotRunning) return;
+        proc->terminate();
+        QTimer::singleShot(1500, proc, [proc] {
+            if (proc->state() != QProcess::NotRunning) proc->kill();
+        });
+    });
+
+    connect(copyBtn, &QToolButton::clicked, card, [command, out] {
+        if (auto *cb = QGuiApplication::clipboard()) {
+            const QString text = out->toPlainText();
+            cb->setText(text.isEmpty() ? command : text);
+        }
+    });
+
+    connect(askBtn, &QToolButton::clicked, this, [this, command, out, exitCodeRef] {
+        setShellMode(false);
+        const QString trimmed = out->toPlainText().trimmed();
+        QString snippet = QStringLiteral("I ran `$ %1` (exit %2)").arg(command).arg(*exitCodeRef);
+        if (!trimmed.isEmpty()) {
+            const QString clipped = trimmed.size() > 6000
+                ? (trimmed.left(6000) + QStringLiteral("\n… (truncated)"))
+                : trimmed;
+            snippet += QStringLiteral(":\n```\n%1\n```\n").arg(clipped);
+        } else {
+            snippet += QStringLiteral(" (no output).\n");
+        }
+        m_input->setPlainText(snippet);
+        m_input->moveCursor(QTextCursor::End);
+        focusInput();
+    });
+
+    connect(proc, &QProcess::readyReadStandardOutput, card, [this, proc, out, fitOutput] {
+        const QString chunk = QString::fromUtf8(proc->readAllStandardOutput());
+        if (chunk.isEmpty()) return;
+        out->show();
+        out->moveCursor(QTextCursor::End);
+        out->insertPlainText(chunk);
+        out->verticalScrollBar()->setValue(out->verticalScrollBar()->maximum());
+        fitOutput();
+        if (m_follow && m_scroll) m_scroll->verticalScrollBar()->setValue(m_scroll->verticalScrollBar()->maximum());
+    });
+
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), card,
+            [proc, out, status, stopBtn, copyBtn, askBtn, started, exitCodeRef, fitOutput](int code, QProcess::ExitStatus st) {
+        const QString tail = QString::fromUtf8(proc->readAllStandardOutput());
+        if (!tail.isEmpty()) {
+            out->show();
+            out->moveCursor(QTextCursor::End);
+            out->insertPlainText(tail);
+            fitOutput();
+        }
+        const int finalCode = (st == QProcess::NormalExit) ? code : -1;
+        *exitCodeRef = finalCode;
+        const qint64 ms = qMax<qint64>(0, QDateTime::currentMSecsSinceEpoch() - *started);
+        const QString dur = ms < 1000 ? QStringLiteral("%1ms").arg(ms)
+                                      : QStringLiteral("%1s").arg(QString::number(ms / 1000.0, 'f', 1));
+        status->setText(QStringLiteral("exit %1 · %2").arg(finalCode).arg(dur));
+        status->setProperty("ok", finalCode == 0);
+        status->style()->unpolish(status);
+        status->style()->polish(status);
+        stopBtn->hide();
+        copyBtn->show();
+        askBtn->show();
+        proc->deleteLater();
+    });
+
+    connect(proc, &QProcess::errorOccurred, card,
+            [proc, out, status, stopBtn, copyBtn, askBtn, exitCodeRef, fitOutput](QProcess::ProcessError err) {
+        if (err != QProcess::FailedToStart) return;
+        *exitCodeRef = -1;
+        out->show();
+        out->setPlainText(QStringLiteral("Failed to start shell: %1").arg(proc->errorString()));
+        fitOutput();
+        status->setText(QStringLiteral("failed"));
+        status->setProperty("ok", false);
+        status->style()->unpolish(status);
+        status->style()->polish(status);
+        stopBtn->hide();
+        copyBtn->show();
+        askBtn->show();
+        proc->deleteLater();
+    });
+
+#ifdef Q_OS_WIN
+    proc->start(QStringLiteral("cmd.exe"), {QStringLiteral("/C"), command});
+#else
+    QString shell = qEnvironmentVariable("SHELL");
+    if (shell.isEmpty()) shell = QStringLiteral("/bin/sh");
+    proc->start(shell, {QStringLiteral("-lc"), command});
+#endif
 }
 
 void ChatView::receive(const QJsonObject &message) {
@@ -1942,15 +2287,27 @@ void ChatView::receive(const QJsonObject &message) {
         m_follow = true;
     } else if (type == QLatin1String("item")) {
         const QJsonObject item = message.value("item").toObject();
-        if (item.value("kind").toString() == QLatin1String("user")) remember(asTyped(item.value("body").toString()));
+        const QString kind = item.value("kind").toString();
+        if (kind == QLatin1String("user")) {
+            QStringList pictures;
+            const QString shown = asTyped(item.value("body").toString(), &pictures);
+            remember(shown);
+            if (!m_pendingUsers.isEmpty() && m_pendingUsers.first().text == shown && m_pendingUsers.first().pictures == pictures) {
+                m_pendingUsers.removeFirst();
+                return;
+            }
+        } else if ((kind == QLatin1String("assistant") || kind == QLatin1String("error")) && !item.value("aside").toBool()) {
+            m_pendingUsers.clear();
+        }
         addItem(item);
     } else if (type == QLatin1String("delta")) {
+        m_pendingUsers.clear();
         addDelta(message.value("text").toString());
     } else if (type == QLatin1String("ask")) {
         const QString question = message.value("question").toString(), detail = message.value("detail").toString();
         if (question.isEmpty()) { // taken away
             m_ask->hide();
-            m_statusBar->setVisible(m_running);
+            updateStatusBar();
             return;
         }
         m_askId = message.value("id").toString();
@@ -1961,6 +2318,7 @@ void ChatView::receive(const QJsonObject &message) {
         m_askNo->setText(message.value("no").toString(QStringLiteral("Cancel")));
         m_ask->show();
         m_statusBar->hide(); // nothing runs until it is answered
+        updateRunning();
         emit attentionRequested();
     } else if (type == QLatin1String("voice")) {
         showVoice(message);
@@ -1996,6 +2354,7 @@ void ChatView::receive(const QJsonObject &message) {
 void ChatView::showSessions() {
     const QStringList words = m_search->text().split(QLatin1Char(' '), Qt::SkipEmptyParts);
     QJsonArray open, history;
+    QJsonArray allOpen, allHistory;
     bool working = false;
     bool gone = !m_removed.isEmpty();
     for (const QJsonValue &v : m_state.value("sessions").toArray()) {
@@ -2004,8 +2363,6 @@ void ChatView::showSessions() {
         const bool running = s.value("running").toBool();
         working |= running;
         const QString title = s.value("title").toString().simplified();
-        if (!std::all_of(words.begin(), words.end(), [&title](const QString &w) { return title.contains(w, Qt::CaseInsensitive); }))
-            continue;
         // An older askagents does not say, and cannot close or remove either.
         const bool known = s.contains("open"), isOpen = !known || s.value("open").toBool();
         const QString when = QDateTime::fromMSecsSinceEpoch(qint64(s.value("updated").toDouble())).toString(QStringLiteral("d MMM, HH:mm"));
@@ -2016,8 +2373,12 @@ void ChatView::showSessions() {
         const QString says = mark == QLatin1String("waiting") ? QStringLiteral("\nNeeds your reply")
                              : mark == QLatin1String("done")  ? QStringLiteral("\nFinished")
                                                               : QString();
-        (isOpen ? open : history).append(QJsonObject{{"id", id}, {"title", title}, {"tip", title + QLatin1Char('\n') + when + says},
-            {"running", running}, {"open", isOpen}, {"cross", known && !running}, {"mark", mark}});
+        const QJsonObject entry{{"id", id}, {"title", title}, {"tip", title + QLatin1Char('\n') + when + says},
+            {"running", running}, {"open", isOpen}, {"cross", known && !running}, {"mark", mark}};
+        (isOpen ? allOpen : allHistory).append(entry);
+        if (!std::all_of(words.begin(), words.end(), [&title](const QString &w) { return title.contains(w, Qt::CaseInsensitive); }))
+            continue;
+        (isOpen ? open : history).append(entry);
     }
     m_undo->setVisible(gone);
     QJsonArray rows = open;
@@ -2066,12 +2427,63 @@ void ChatView::showSessions() {
     } else if (m_sessions->currentItem() != shown || !shown->isSelected()) {
         m_sessions->setCurrentItem(shown);
     }
-    if (changed) {
-        m_sessions->verticalScrollBar()->setValue(scrolled);
-        if (working) spin(); // the new rows have no frame yet
+    if (changed) m_sessions->verticalScrollBar()->setValue(scrolled);
+
+    // Keep the compact top session tab strip and History menu in sync with m_state["sessions"].
+    m_historyRows = allHistory;
+    if (m_historyButton) {
+        m_historyButton->setText(allHistory.isEmpty() ? QStringLiteral("History")
+                                                      : QStringLiteral("History (%1)").arg(allHistory.size()));
+        m_historyButton->setToolTip(allHistory.isEmpty() ? QStringLiteral("No past sessions")
+                                                         : QStringLiteral("Past sessions (%1)").arg(allHistory.size()));
     }
+    const bool tabsChanged = m_sessionTabs && allOpen != m_tabRows && !m_hold.isActive()
+                             && !(m_rename && m_rename->parentWidget() == m_sessionTabs);
+    if (tabsChanged) {
+        m_tabRows = allOpen;
+        QSignalBlocker block(m_sessionTabs);
+        while (m_sessionTabs->count() > 0) m_sessionTabs->removeTab(0);
+        for (qsizetype i = 0; i < allOpen.size(); ++i) {
+            const QJsonObject row = allOpen[i].toObject();
+            const QString id = row.value("id").toString();
+            const QString title = row.value("title").toString();
+            QString label = title;
+            label.replace(QLatin1Char('&'), QStringLiteral("&&"));
+            const int idx = m_sessionTabs->addTab(label);
+            m_sessionTabs->setTabData(idx, id);
+            m_sessionTabs->setTabToolTip(idx, row.value("tip").toString());
+            if (const QString mark = row.value("mark").toString(); !mark.isEmpty() && !row.value("running").toBool()) {
+                const bool waiting = mark == QLatin1String("waiting");
+                m_sessionTabs->setTabIcon(idx, MenuStyle::makeIcon(waiting ? kHand : kDot, m_dark, waiting ? "#f59e0b" : "#22c55e"));
+            }
+            if (row.value("cross").toBool()) {
+                auto *closeBtn = new QToolButton(m_sessionTabs);
+                closeBtn->setObjectName(QStringLiteral("sessionTabClose"));
+                closeBtn->setAccessibleName(QStringLiteral("closeSessionTab"));
+                closeBtn->setText(QStringLiteral("×"));
+                closeBtn->setToolTip(QStringLiteral("Close session"));
+                closeBtn->setCursor(Qt::PointingHandCursor);
+                closeBtn->setFocusPolicy(Qt::NoFocus);
+                closeBtn->setFixedSize(16, 16);
+                connect(closeBtn, &QToolButton::clicked, this, [this, id, title] { dismiss(id, title, true); });
+                m_sessionTabs->setTabButton(idx, QTabBar::RightSide, closeBtn);
+            }
+        }
+    }
+    if (m_sessionTabs && !current.isEmpty()) {
+        QSignalBlocker block(m_sessionTabs);
+        for (int i = 0; i < m_sessionTabs->count(); ++i) {
+            if (m_sessionTabs->tabData(i).toString() == current) {
+                if (m_sessionTabs->currentIndex() != i) m_sessionTabs->setCurrentIndex(i);
+                break;
+            }
+        }
+    }
+
+    if ((changed || tabsChanged) && working) spin(); // the new rows/tabs have no frame yet
     if (!working) m_spin.stop();
     else if (!m_spin.isActive()) m_spin.start();
+    updateRunning();
 }
 
 void ChatView::renameRow(const QListWidgetItem *item) {
@@ -2082,6 +2494,56 @@ void ChatView::renameRow(const QListWidgetItem *item) {
         if (row.value("id").toString() == id)
             return renameSession(id, row.value("title").toString(), m_sessions->viewport(), m_sessions->visualItemRect(item));
     }
+}
+
+void ChatView::renameTab(int index) {
+    if (!m_sessionTabs || index < 0 || index >= m_tabRows.size()) return;
+    const QJsonObject row = m_tabRows[index].toObject();
+    QRect at = m_sessionTabs->tabRect(index);
+    at.setWidth(qMin(m_sessionTabs->width() - at.x(), qMax(at.width(), 120)));
+    renameSession(row.value("id").toString(), row.value("title").toString(), m_sessionTabs, at);
+}
+
+void ChatView::showHistoryMenu() {
+    if (!m_historyButton) return;
+    auto *menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->setObjectName(QStringLiteral("historyMenu"));
+    MenuStyle::apply(menu, m_dark);
+    if (!m_removed.isEmpty() && m_undo && !m_undo->isHidden()) {
+        QAction *undoAct = menu->addAction(QStringLiteral("Undo remove"));
+        connect(undoAct, &QAction::triggered, this, [this] {
+            send({{"type", "open"}, {"id", m_removed}});
+            m_removed.clear();
+            m_undo->hide();
+            focusInput();
+        });
+        menu->addSeparator();
+    }
+    if (m_historyRows.isEmpty()) {
+        QAction *empty = menu->addAction(QStringLiteral("No past sessions"));
+        empty->setEnabled(false);
+    } else {
+        for (const QJsonValue &v : std::as_const(m_historyRows)) {
+            const QJsonObject row = v.toObject();
+            const QString id = row.value("id").toString();
+            const QString title = row.value("title").toString();
+            QString label = title;
+            label.replace(QLatin1Char('&'), QStringLiteral("&&"));
+            QAction *action = menu->addAction(label);
+            action->setData(id);
+            action->setToolTip(row.value("tip").toString());
+            if (const QString mark = row.value("mark").toString(); !mark.isEmpty() && !row.value("running").toBool()) {
+                const bool waiting = mark == QLatin1String("waiting");
+                action->setIcon(MenuStyle::makeIcon(waiting ? kHand : kDot, m_dark, waiting ? "#f59e0b" : "#22c55e"));
+            }
+            connect(action, &QAction::triggered, this, [this, id] {
+                send({{"type", "open"}, {"id", id}});
+                focusInput();
+            });
+        }
+    }
+    menu->popup(m_historyButton->mapToGlobal(QPoint(m_historyButton->width() - menu->sizeHint().width(), m_historyButton->height())));
 }
 
 void ChatView::renameShown() {
@@ -2169,12 +2631,19 @@ void ChatView::showState(const QJsonObject &state) {
         box->setMinimumWidth(qMin(230, box->fontMetrics().horizontalAdvance(box->currentText()) + 50));
     };
     QList<std::pair<QString, QString>> agents{{QStringLiteral("Agent: auto"), QString()}};
+    QHash<QString, bool> agentOn;
     for (const QJsonValue &v : state.value("agents").toArray()) {
         const QJsonObject a = v.toObject();
-        agents << std::pair{a.value("label").toString() + (a.value("on").toBool() ? QString() : QStringLiteral(" (off)")),
-                            a.value("id").toString()};
+        const QString id = a.value("id").toString();
+        agents << std::pair{a.value("label").toString(), id};
+        agentOn.insert(id, a.value("on").toBool());
     }
     fill(m_agent, agents, state.value("cli").toString());
+    for (int i = 0; i < m_agent->count(); ++i) {
+        const QString id = m_agent->itemData(i).toString();
+        if (!id.isEmpty() && agentOn.contains(id)) m_agent->setItemData(i, agentOn.value(id), AgentEnabledRole);
+    }
+    if (m_agent->view()->isVisible()) m_agent->view()->viewport()->update();
     QList<std::pair<QString, QString>> models{{QStringLiteral("Model: auto"), QString()}};
     for (const QJsonValue &v : state.value("models").toArray()) models << std::pair{v.toString(), v.toString()};
     fill(m_model, models, state.value("model").toString());
@@ -2183,7 +2652,9 @@ void ChatView::showState(const QJsonObject &state) {
 
     showGit();
     showQueue();
+    m_statusText = state.value("status").toString();
     setRunning(state.value("running").toBool());
+    updateStatusBar();
     showPullRequest(state.value("pr").toObject()); // after the buttons it has to share the row with
     QToolButton *refresh = static_cast<PullRequestCard *>(m_pr)->refresh;
     const bool reading = state.value("prReading").toBool();
@@ -2211,6 +2682,11 @@ void ChatView::spin() {
     painter.end();
     for (int i = 0; i < m_sessions->count(); ++i)
         if (QListWidgetItem *item = m_sessions->item(i); item->data(RunningRole).toBool()) item->setData(SpinRole, frame);
+    if (m_sessionTabs) {
+        const QIcon spinIcon(frame);
+        for (int i = 0; i < m_sessionTabs->count() && i < m_tabRows.size(); ++i)
+            if (m_tabRows[i].toObject().value("running").toBool()) m_sessionTabs->setTabIcon(i, spinIcon);
+    }
 }
 
 void ChatView::showGit() {
@@ -2377,11 +2853,29 @@ void ChatView::confirmClose() {
     (working || git ? stay : close)->setFocus(); // Enter must not throw work away
 }
 
+bool ChatView::isRunning() const {
+    if (m_running && (!m_ask || !m_ask->isVisible())) return true;
+    const QString current = m_state.value("session").toString();
+    for (const QJsonValue &v : m_state.value("sessions").toArray()) {
+        const QJsonObject s = v.toObject();
+        if (!s.value("running").toBool()) continue;
+        if (m_ask && m_ask->isVisible() && s.value("id").toString() == current) continue;
+        return true;
+    }
+    return false;
+}
+
+void ChatView::updateRunning() {
+    const bool now = isRunning();
+    if (now == m_anyRunning) return;
+    m_anyRunning = now;
+    emit runningChanged(now);
+}
+
 void ChatView::setRunning(bool running) {
     if (running != m_running) m_talkTimer.start();
     if (running == m_running) return;
     m_running = running;
-    m_statusBar->setVisible(running);
     m_send->setText(running ? QStringLiteral("Queue  ↵") : QStringLiteral("Send  ↵"));
     if (running) {
         m_startedMs = QDateTime::currentMSecsSinceEpoch();
@@ -2391,8 +2885,28 @@ void ChatView::setRunning(bool running) {
         m_clock.stop();
         flushDelta();
         m_live = nullptr;
+        m_pendingUsers.clear();
         m_ask->hide();
         emit attentionRequested();
+    }
+    updateStatusBar();
+}
+
+void ChatView::updateStatusBar() {
+    updateRunning();
+    if (m_ask->isVisible()) {
+        m_statusBar->hide();
+        return;
+    }
+    if (m_running) {
+        m_stop->show();
+        m_statusBar->show();
+    } else if (!m_statusText.isEmpty()) {
+        m_status->setText(m_statusText);
+        m_stop->hide();
+        m_statusBar->show();
+    } else {
+        m_statusBar->hide();
     }
 }
 
@@ -2439,6 +2953,7 @@ void ChatView::showEarlier() {
 void ChatView::clearTranscript() {
     m_earlier.clear();
     m_exchanges.clear();
+    m_pendingUsers.clear();
     m_sent.clear();
     m_recall = -1;
     m_talkTimer.start();
@@ -2486,6 +3001,44 @@ void ChatView::flushDelta() {
     }
 }
 
+void ChatView::addUserBubble(const QString &typed, const QStringList &pictures, bool voice) {
+    auto *row = new QWidget();
+    auto *layout = new QHBoxLayout(row);
+    layout->setContentsMargins(0, 6, 0, 2);
+    auto *bubble = new QFrame(row);
+    bubble->setObjectName(QStringLiteral("bubble"));
+    auto *inner = new QHBoxLayout(bubble);
+    inner->setContentsMargins(12, 8, 12, 8);
+    ChatText *view = text(typed, false, "user");
+    view->pictures = pictures;
+    view->pictureColor = QColor(m_dark ? "#8cc4ff" : "#1a56db");
+    view->openPicture = [this](const QString &path) { previewImage(path); };
+    if (!pictures.isEmpty()) view->reshow(); // now that it knows what the tags stand for
+    if (voice) { // you spoke it: its words may not be quite yours
+        auto *spoken = new QLabel(bubble);
+        spoken->setObjectName(QStringLiteral("spoken"));
+        spoken->setPixmap(microphone(QByteArrayLiteral("#dbe4f5"), 16));
+        spoken->setToolTip(QStringLiteral("Dictated"));
+        inner->addWidget(spoken, 0, Qt::AlignTop);
+        view->setProperty("beside", 16 + inner->spacing());
+    }
+    inner->addWidget(view, 1);
+    bubble->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    layout->addStretch(1);
+    layout->addWidget(bubble, 4);
+    if (m_insertAt < 0) m_follow = true;
+    append(row);
+    view->ensurePolished(); // now that it is in the chat
+    view->hug();
+    if (m_insertAt < 0 && m_scroll) {
+        QTimer::singleShot(0, this, [this] {
+            if (m_follow && m_scroll) m_scroll->verticalScrollBar()->setValue(m_scroll->verticalScrollBar()->maximum());
+        });
+    }
+    m_exchanges.append({typed, {}, {}, row});
+    m_talkTimer.start();
+}
+
 void ChatView::addItem(const QJsonObject &item) {
     const QString kind = item.value("kind").toString(), title = item.value("title").toString(), body = item.value("body").toString();
     flushDelta();
@@ -2500,37 +3053,9 @@ void ChatView::addItem(const QJsonObject &item) {
         return l;
     };
     if (kind == QLatin1String("user")) {
-        auto *row = new QWidget();
-        auto *layout = new QHBoxLayout(row);
-        layout->setContentsMargins(0, 6, 0, 2);
-        auto *bubble = new QFrame(row);
-        bubble->setObjectName(QStringLiteral("bubble"));
-        auto *inner = new QHBoxLayout(bubble);
-        inner->setContentsMargins(12, 8, 12, 8);
         QStringList pictures;
-        ChatText *view = text(asTyped(body, &pictures), false, "user");
-        view->pictures = pictures;
-        view->pictureColor = QColor(m_dark ? "#8cc4ff" : "#1a56db");
-        view->openPicture = [this](const QString &path) { previewImage(path); };
-        if (!pictures.isEmpty()) view->reshow(); // now that it knows what the tags stand for
-        if (item.value("voice").toBool()) { // you spoke it: its words may not be quite yours
-            auto *spoken = new QLabel(bubble);
-            spoken->setObjectName(QStringLiteral("spoken"));
-            spoken->setPixmap(microphone(QByteArrayLiteral("#dbe4f5"), 16));
-            spoken->setToolTip(QStringLiteral("Dictated"));
-            inner->addWidget(spoken, 0, Qt::AlignTop);
-            view->setProperty("beside", 16 + inner->spacing());
-        }
-        inner->addWidget(view, 1);
-        bubble->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-        layout->addStretch(1);
-        layout->addWidget(bubble, 4);
-        append(row);
-        view->ensurePolished(); // now that it is in the chat
-        view->hug();
-        m_follow = true;
-        m_exchanges.append({asTyped(body), {}, {}, row});
-        m_talkTimer.start();
+        const QString typed = asTyped(body, &pictures);
+        addUserBubble(typed, pictures, item.value("voice").toBool());
     } else if (kind == QLatin1String("assistant")) {
         if (!title.isEmpty()) append(label(title, "muted"));
         append(text(body, true, "assistant"));
@@ -2708,11 +3233,15 @@ void ChatView::showCommands() {
 
 void ChatView::pick(const QString &what) {
     if (what == QLatin1String("sessions")) {
-        m_wantSidebar = m_sidebarAsked = true;
-        layoutForWidth();
-        m_historyOpen = true;
-        showSessions();
-        m_search->setFocus();
+        if (width() >= m_layoutOptions.sidebarThresholdPx) {
+            m_wantSidebar = m_sidebarAsked = true;
+            layoutForWidth();
+            m_historyOpen = true;
+            showSessions();
+            m_search->setFocus();
+        } else {
+            showHistoryMenu();
+        }
     } else if (what == QLatin1String("cli")) {
         m_agent->showPopup();
     } else if (what == QLatin1String("model")) {
@@ -2760,9 +3289,44 @@ void ChatView::showSettings() {
     menu->popup(m_settingsButton->mapToGlobal(QPoint(m_settingsButton->width() - menu->sizeHint().width(), m_settingsButton->height())));
 }
 
+namespace {
+
+class StayOpenMenu : public QMenu {
+public:
+    using QMenu::QMenu;
+
+protected:
+    void mouseReleaseEvent(QMouseEvent *event) override {
+        if (event->button() == Qt::LeftButton) {
+            if (QAction *action = actionAt(event->position().toPoint());
+                action && action->isEnabled() && action->isCheckable() && !action->menu()) {
+                action->trigger();
+                event->accept();
+                return;
+            }
+        }
+        QMenu::mouseReleaseEvent(event);
+    }
+
+    void keyPressEvent(QKeyEvent *event) override {
+        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter || event->key() == Qt::Key_Space) {
+            if (QAction *action = activeAction();
+                action && action->isEnabled() && action->isCheckable() && !action->menu()) {
+                action->trigger();
+                event->accept();
+                return;
+            }
+        }
+        QMenu::keyPressEvent(event);
+    }
+};
+
+} // namespace
+
 void ChatView::showOptions() {
-    auto *menu = new QMenu(this);
+    auto *menu = new StayOpenMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->setObjectName(QStringLiteral("optionsMenu"));
     MenuStyle::apply(menu, m_dark);
     for (const QJsonValue &v : m_state.value("options").toArray()) {
         const QJsonObject o = v.toObject();
@@ -2924,9 +3488,33 @@ bool ChatView::eventFilter(QObject *obj, QEvent *e) {
         && (e->type() == QEvent::MouseButtonPress || e->type() == QEvent::MouseButtonDblClick || e->type() == QEvent::MouseButtonRelease)
         && clickCross(static_cast<QMouseEvent *>(e)))
         return true;
+    if (m_agent && obj == m_agent->view()->viewport()
+        && (e->type() == QEvent::MouseButtonPress || e->type() == QEvent::MouseButtonDblClick || e->type() == QEvent::MouseButtonRelease)) {
+        const auto *me = static_cast<QMouseEvent *>(e);
+        const QModelIndex idx = m_agent->view()->indexAt(me->pos());
+        const QString id = idx.data(Qt::UserRole).toString();
+        if (idx.isValid() && !id.isEmpty() && AgentDelegate::toggleRect(m_agent->view()->visualRect(idx)).contains(me->pos())) {
+            if (e->type() == QEvent::MouseButtonRelease && me->button() == Qt::LeftButton) {
+                const bool next = !idx.data(AgentEnabledRole).toBool();
+                m_agent->setItemData(idx.row(), next, AgentEnabledRole);
+                m_agent->view()->viewport()->update();
+                send({{"type", "agentEnabled"}, {"id", id}, {"on", next}});
+            }
+            return true;
+        }
+    }
     if (obj == m_title && e->type() == QEvent::MouseButtonDblClick) {
         renameShown();
         return true;
+    }
+    if (m_sessionTabs && obj == m_sessionTabs && e->type() == QEvent::MouseButtonDblClick) {
+        const auto *me = static_cast<QMouseEvent *>(e);
+        if (me->button() == Qt::LeftButton) {
+            if (const int idx = m_sessionTabs->tabAt(me->position().toPoint()); idx >= 0) {
+                renameTab(idx);
+                return true;
+            }
+        }
     }
     if (m_rename && obj == m_rename) {
         const int key = e->type() == QEvent::KeyPress ? static_cast<QKeyEvent *>(e)->key() : 0;
@@ -3000,11 +3588,24 @@ QStringList ChatView::codeDirectories() const {
     return dirs;
 }
 
+void ChatView::setLayoutOptions(const ChatLayoutOptions &options) {
+    if (m_layoutOptions == options) return;
+    m_layoutOptions = options;
+    if (m_pane) m_pane->setLayoutOptions(options);
+    layoutForWidth();
+}
+
 FilePreview *ChatView::preview() {
     if (m_preview) return m_preview;
     m_preview = new FilePreview(m_dark, this);
+    m_preview->projectDirectory = [this] {
+        if (!m_directory.isEmpty()) return m_directory;
+        const QString dir = m_state.value("directory").toString();
+        return !dir.isEmpty() ? dir : m_state.value("project").toString();
+    };
     m_preview->hide();
     connect(m_preview, &FilePreview::opened, this, [this] {
+        if (!m_layoutOptions.showRightPane || !m_layoutOptions.allowFilePreviewTab) return;
         if (!m_pane->fileShown()) {
             if (m_pane->tabs()->indexOf(m_preview) < 0) m_paneBeforeFile = m_paneAsked;
             m_pane->showFile(m_preview);
@@ -3024,7 +3625,8 @@ FilePreview *ChatView::preview() {
 }
 
 void ChatView::layoutForWidth() {
-    const bool file = m_pane->fileShown();
+    const bool allowPane = m_layoutOptions.showRightPane;
+    const bool file = allowPane && m_layoutOptions.allowFilePreviewTab && m_pane->fileShown();
     // Too narrow to sit side by side: the file covers the conversation until it is closed.
     const bool cover = file && width() < 640;
     m_main->setVisible(!cover);
@@ -3045,17 +3647,21 @@ void ChatView::layoutForWidth() {
     int paneWidth = m_paneWidth ? qMax(names, qMin(m_paneWidth, width() - 420))
                     : file      ? qBound(names, width() * 34 / 100, qMax(names, 460))
                                 : names;
-    bool pane = m_pane->hasContent() && width() >= 640 && m_paneAsked.value_or(width() >= 900);
-    bool sidebar = m_wantSidebar && (m_sidebarAsked ? width() >= 480 : width() >= 720);
+    bool pane = allowPane && m_pane->hasContent() && width() >= 640
+                && m_paneAsked.value_or(width() >= m_layoutOptions.paneThresholdPx);
+    const bool wideEnoughForSidebar = width() >= m_layoutOptions.sidebarThresholdPx;
+    bool sidebar = m_wantSidebar && wideEnoughForSidebar;
     // A dragged pane gives way to the sessions before either is hidden.
     if (pane && sidebar && m_paneWidth && width() - sideWidth - 420 >= 280) paneWidth = qMax(names, qMin(paneWidth, width() - sideWidth - 420));
     // The conversation keeps 420px; of the two side columns, one opened by hand wins.
     if (pane && sidebar && width() - paneWidth - sideWidth < 420) // one opened by itself gives way to the sessions
         (m_sidebarAsked || !m_paneAsked.value_or(false) ? pane : sidebar) = false;
+    m_paneButton->setVisible(allowPane);
     m_pane->setFixedWidth(paneWidth);
     m_pane->setVisible(pane);
-    if (pane) m_pane->startTerminal(); // its tab may have been chosen while the pane was closed
+    if (pane && m_layoutOptions.allowTerminalTab) m_pane->startTerminal(false); // its tab may have been chosen while the pane was closed
     m_sidebar->setVisible(sidebar);
+    if (m_sessionTabsBar) m_sessionTabsBar->setVisible(!sidebar);
 
     const int room = width() - (pane ? paneWidth : 0) - (sidebar ? sideWidth : 0);
     const bool narrow = room < 640;
@@ -3100,6 +3706,15 @@ void ChatView::restyle() {
         "QLabel#cardTitle { font-weight: 600; }"
         "QLabel#branch, QLabel#uncommitted { color: @muted; font-size: 12px; padding: 0 2px; }"
         "#sidebar { background: @panel; border-right: 1px solid @edge; }"
+        "#sessionTabsBar { background: @panel; border-bottom: 1px solid @edge; }"
+        "QTabBar#sessionTabs { background: transparent; }"
+        "QTabBar#sessionTabs::tab { background: transparent; color: @muted; padding: 5px 8px; margin-right: 2px; border: none; border-bottom: 2px solid transparent; font-size: 12px; max-width: 170px; }"
+        "QTabBar#sessionTabs::tab:hover { background: @hover; color: @text; border-top-left-radius: 6px; border-top-right-radius: 6px; }"
+        "QTabBar#sessionTabs::tab:selected { background: @back; color: @text; border-bottom-color: @accent; border-top-left-radius: 6px; border-top-right-radius: 6px; }"
+        "QToolButton#sessionTabClose { background: transparent; border: none; border-radius: 4px; color: @muted; font-size: 12px; padding: 0; }"
+        "QToolButton#sessionTabClose:hover { background: @hover; color: @text; }"
+        "QToolButton#newSessionTab, QToolButton#historyButton { background: transparent; border: 1px solid transparent; border-radius: 6px; color: @muted; font-size: 12px; padding: 3px 7px; }"
+        "QToolButton#newSessionTab:hover, QToolButton#historyButton:hover { background: @hover; color: @text; }"
         "#header { background: @back; border-bottom: 1px solid @edge; }"
         "QTextBrowser { background: transparent; color: @text; font-size: 13px; selection-background-color: #2563eb; selection-color: #ffffff; }"
         "QTextBrowser#diff { font-family: Menlo, Consolas, monospace; font-size: 12px; }"
@@ -3117,6 +3732,17 @@ void ChatView::restyle() {
         "QListWidget::item:selected { background: @picked; color: @text; }"
         "QListWidget#commands { background: @field; border: 1px solid @edge; border-radius: 9px; padding: 4px; }"
         "#composer { background: @compose; border: 1px solid @composeEdge; border-radius: 12px; }"
+        "#composer[shell=\"true\"] { border: 1.5px solid #d97706; }"
+        "#composer[shell=\"true\"] QPlainTextEdit { font-family: Menlo, Consolas, monospace; font-size: 13px; }"
+        "QLabel#shellBadge { color: #d97706; font-size: 11px; font-weight: 600; }"
+        "#shellCard { background: @panel; border: 1px solid @edge; border-left: 3px solid #d97706; border-radius: 10px; }"
+        "QLabel#shellCmd { color: @text; font-family: Menlo, Consolas, monospace; font-size: 12px; font-weight: 600; }"
+        "QLabel#shellStatus { color: #d97706; font-size: 11px; font-weight: 600; }"
+        "QLabel#shellStatus[ok=\"true\"] { color: #16a34a; }"
+        "QLabel#shellStatus[ok=\"false\"] { color: #dc2626; }"
+        "QPlainTextEdit#shellOutput { background: @field; border: 1px solid @edge; border-radius: 6px; padding: 4px 6px; color: @text; font-family: Menlo, Consolas, monospace; font-size: 11px; }"
+        "QPushButton#primary[shell=\"true\"] { background: #d97706; }"
+        "QPushButton#primary[shell=\"true\"]:hover { background: #b45309; }"
         "QPlainTextEdit { background: transparent; border: none; color: @text; font-size: 14px; selection-background-color: #2563eb; }"
         "#scrim { background: rgba(0, 0, 0, 110); }"
         "#confirm { background: @panel; border: 1px solid @edge; border-radius: 12px; }"
@@ -3150,8 +3776,8 @@ void ChatView::restyle() {
         "QToolButton#mic[recording=\"true\"] { background: #dc2626; border-color: #dc2626; }"
         "QPushButton#plain, QPushButton#newChat, QPushButton#undoRemove { background: transparent; color: @text; border: 1px solid @edge; border-radius: 7px; padding: 6px 12px; }"
         "QPushButton#plain:hover, QPushButton#newChat:hover, QPushButton#undoRemove:hover { background: @hover; border-color: @accent; }"
-        "QPushButton#file { background: transparent; border: none; border-radius: 6px; color: @text; text-align: left; padding: 4px 6px; font-family: Menlo, Consolas, monospace; font-size: 12px; }"
-        "QPushButton#file:hover { background: @hover; }"
+        "QPushButton#file { background: @hover; border: none; border-radius: 6px; color: @text; text-align: left; padding: 4px 6px; font-family: Menlo, Consolas, monospace; font-size: 12px; }"
+        "QPushButton#file:hover { background: @edge; }"
         "QPushButton#steps { background: transparent; border: none; border-radius: 6px; color: @muted; text-align: left; padding: 3px 4px; font-size: 12px; }"
         "QPushButton#steps:hover { background: @hover; color: @text; }"
         "#pane { background: @panel; border-left: 1px solid @edge; }"

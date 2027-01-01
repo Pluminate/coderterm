@@ -11,10 +11,13 @@
 #include <algorithm>
 #include "MenuStyle.h"
 
-// Blinking "needs you" dot. Fades instead of hiding, so the title doesn't jump.
-class AttentionDot : public QWidget {
+// Tab status dot: blinking amber while running, solid green when done.
+class StatusDot : public QWidget {
 public:
-    explicit AttentionDot(QWidget *parent) : QWidget(parent) {
+    enum class State { None, Running, Done };
+
+    explicit StatusDot(QWidget *parent) : QWidget(parent) {
+        setObjectName(QStringLiteral("tabStatusDot"));
         setFixedSize(8, 8);
         setAttribute(Qt::WA_TransparentForMouseEvents, true);
         m_timer.setInterval(500);
@@ -22,21 +25,49 @@ public:
         hide();
     }
 
+    void setState(State state) {
+        if (m_state == state) return;
+        m_state = state;
+        m_dim = false;
+        if (m_state == State::None) {
+            m_timer.stop();
+            hide();
+        } else {
+            show();
+            if (m_state == State::Running) {
+                m_timer.start();
+            } else {
+                m_timer.stop();
+            }
+            update();
+        }
+    }
+
+    State state() const { return m_state; }
+    bool isBlinking() const { return m_timer.isActive(); }
+
 protected:
-    void showEvent(QShowEvent *) override { m_dim = false; m_timer.start(); }
+    void showEvent(QShowEvent *) override {
+        m_dim = false;
+        if (m_state == State::Running) m_timer.start();
+    }
     void hideEvent(QHideEvent *) override { m_timer.stop(); }
     void paintEvent(QPaintEvent *) override {
+        if (m_state == State::None) return;
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         p.setPen(Qt::NoPen);
-        QColor c(0xf5, 0x9e, 0x0b);  // amber, readable on both themes
-        if (m_dim) c.setAlpha(60);
+        QColor c = (m_state == State::Running)
+            ? QColor(0xf5, 0x9e, 0x0b)   // amber/orange while running
+            : QColor(0x22, 0xc5, 0x5e);  // green when done
+        if (m_state == State::Running && m_dim) c.setAlpha(60);
         p.setBrush(c);
         p.drawEllipse(rect());
     }
 
 private:
     QTimer m_timer;
+    State m_state = State::None;
     bool m_dim = false;
 };
 
@@ -51,15 +82,27 @@ TabItem::TabItem(int id, const QString &title, QWidget *parent)
     layout->setContentsMargins(12, 0, 8, 0);
     layout->setSpacing(8);
 
-    m_dot = new AttentionDot(this);
-    layout->addWidget(m_dot, 0);
+    m_titleArea = new QWidget(this);
+    m_titleArea->setMinimumWidth(0);
+    m_titleArea->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_titleArea->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    auto *titleLayout = new QHBoxLayout(m_titleArea);
+    titleLayout->setContentsMargins(0, 0, 0, 0);
+    titleLayout->setSpacing(6);
+    titleLayout->addStretch(1);
 
-    m_label = new QLabel(title, this);
-    m_label->setAlignment(Qt::AlignCenter);
+    m_dot = new StatusDot(m_titleArea);
+    titleLayout->addWidget(m_dot, 0, Qt::AlignVCenter);
+
+    m_label = new QLabel(title, m_titleArea);
+    m_label->setAlignment(Qt::AlignVCenter | Qt::AlignLeft);
     m_label->setMinimumWidth(0);
-    m_label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_label->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
     m_label->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-    layout->addWidget(m_label, 1);
+    titleLayout->addWidget(m_label, 0, Qt::AlignVCenter);
+
+    titleLayout->addStretch(1);
+    layout->addWidget(m_titleArea, 1);
 
     m_edit = new QLineEdit(this);
     m_edit->setVisible(false);
@@ -90,13 +133,15 @@ void TabItem::setTitle(const QString &title) {
 }
 
 void TabItem::updateElidedTitle() {
-    if (!m_label) return;
-    const int avail = m_label->width();
-    if (avail <= 0) {
+    if (!m_label || !m_titleArea) return;
+    const int areaW = m_titleArea->width();
+    if (areaW <= 0) {
         m_label->setText(m_title);
         setToolTip(QString());
         return;
     }
+    const int dotReserve = (m_dot && !m_dot->isHidden()) ? (m_dot->width() + 6) : 0;
+    const int avail = qMax(0, areaW - dotReserve);
     const QString elided = m_label->fontMetrics().elidedText(m_title, Qt::ElideRight, avail);
     m_label->setText(elided);
     setToolTip(elided != m_title ? m_title : QString());
@@ -104,6 +149,7 @@ void TabItem::updateElidedTitle() {
 
 void TabItem::resizeEvent(QResizeEvent *e) {
     QFrame::resizeEvent(e);
+    if (layout()) layout()->activate();
     updateElidedTitle();
 }
 
@@ -161,8 +207,21 @@ void TabItem::setCloseable(bool closeable) {
 void TabItem::setAttention(bool on) {
     if (m_attention == on) return;
     m_attention = on;
-    m_dot->setVisible(on);
-    layout()->activate();  // the tab keeps its size, so no resizeEvent re-elides
+    updateDot();
+}
+
+void TabItem::setRunning(bool on) {
+    if (m_running == on) return;
+    m_running = on;
+    updateDot();
+}
+
+void TabItem::updateDot() {
+    const StatusDot::State state = m_running   ? StatusDot::State::Running
+                                 : m_attention ? StatusDot::State::Done
+                                               : StatusDot::State::None;
+    m_dot->setState(state);
+    if (m_titleArea && m_titleArea->layout()) m_titleArea->layout()->activate();
     updateElidedTitle();
 }
 
@@ -243,7 +302,7 @@ void TabItem::mouseDoubleClickEvent(QMouseEvent *e) {
 
 void TabItem::startRename() {
     m_edit->setText(m_title);
-    m_label->setVisible(false);
+    m_titleArea->setVisible(false);
     m_edit->setVisible(true);
     m_edit->setFocus();
     m_edit->selectAll();
@@ -257,7 +316,7 @@ void TabItem::finishRename() {
         emit renamed(m_id, newTitle);
     }
     m_edit->setVisible(false);
-    m_label->setVisible(true);
+    m_titleArea->setVisible(true);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -511,6 +570,16 @@ void TabBar::setTabAttention(int id, bool on) {
 bool TabBar::tabHasAttention(int id) const {
     const int i = indexOfTab(id);
     return i >= 0 && m_tabs.at(i)->hasAttention();
+}
+
+void TabBar::setTabRunning(int id, bool on) {
+    const int i = indexOfTab(id);
+    if (i >= 0) m_tabs.at(i)->setRunning(on);
+}
+
+bool TabBar::tabIsRunning(int id) const {
+    const int i = indexOfTab(id);
+    return i >= 0 && m_tabs.at(i)->isRunning();
 }
 
 void TabBar::removeTab(int id) {

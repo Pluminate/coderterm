@@ -11,6 +11,8 @@
 #include <optional>
 #include <utility>
 
+#include "ChatLayoutOptions.h"
+
 class ComboBox;
 class QFrame;
 class QLabel;
@@ -21,6 +23,7 @@ class QListWidgetItem;
 class QLocalSocket;
 class QMouseEvent;
 class QPlainTextEdit;
+class QTabBar;
 class QTextEdit;
 class QPushButton;
 class QScrollArea;
@@ -49,6 +52,8 @@ public:
     QWidget *shell() const; // null until its tab has been opened
     void setPaneWidth(int width) { m_paneWidth = width; } // as dragged last time; 0: by the chat's width
     void setSidebarWidth(int width) { m_sidebarWidth = width; } // likewise for the sessions column
+    void setLayoutOptions(const ChatLayoutOptions &options);
+    const ChatLayoutOptions &layoutOptions() const { return m_layoutOptions; }
     // Shows a file in the preview, as a click in a message does.
     void openFile(const QString &path, int line, int column);
     void lookUp(const QString &name);
@@ -58,6 +63,7 @@ public:
 
     // What the program sends, one message at a time. Public for tests.
     void receive(const QJsonObject &message);
+    bool isRunning() const;
 
 signals:
     void activated(); // the user is working in here
@@ -67,6 +73,7 @@ signals:
     void paneResized(int width); // the side pane's edge was dragged
     void sidebarResized(int width); // and the sessions column's
     void attentionRequested();
+    void runningChanged(bool running);
     void sent(const QJsonObject &message);
 
 protected:
@@ -79,9 +86,13 @@ private:
     // An editor laid over a session's name: in its row, or over the title at the top.
     void renameSession(const QString &id, const QString &title, QWidget *over, const QRect &at);
     void renameRow(const QListWidgetItem *item);
+    void renameTab(int index);
     void renameShown();
     void finishRename(bool keep);
+    void showHistoryMenu();
     void submit();
+    void setShellMode(bool on);
+    void runShell(const QString &command);
     bool recall(const QKeyEvent *e); // an arrow in the message box, through what was sent
     void remember(QString text);
     void toggleVoice();                      // the microphone button: record, or finish recording
@@ -95,6 +106,7 @@ private:
     void dismiss(const QString &id, const QString &title, bool open); // closed, or removed from history
     bool clickCross(QMouseEvent *e);
     void addItem(const QJsonObject &item);
+    void addUserBubble(const QString &typed, const QStringList &pictures, bool voice);
     void addDelta(const QString &text);
     void flushDelta();
     void showConversation();
@@ -118,6 +130,8 @@ private:
     FilePreview *preview();
     void showQueue();
     void setRunning(bool running);
+    void updateRunning();
+    void updateStatusBar();
     void spin(); // one frame of the spinner on the sessions that are working
     void layoutForWidth();
     void restyle();
@@ -141,6 +155,12 @@ private:
         }
     };
     QList<Exchange> m_exchanges;
+    struct PendingUser {
+        QString text;
+        QStringList pictures;
+        bool voice = false;
+    };
+    QList<PendingUser> m_pendingUsers;
     QTimer m_talkTimer; // one rebuild for a burst of changes
     ChatPane *m_pane = nullptr;
     QToolButton *m_paneButton = nullptr;
@@ -184,6 +204,13 @@ private:
     QLineEdit *m_search = nullptr;
     QListWidget *m_sessions = nullptr;
     QJsonArray m_rows;    // what m_sessions shows
+    ChatLayoutOptions m_layoutOptions;
+    QWidget *m_sessionTabsBar = nullptr;
+    QTabBar *m_sessionTabs = nullptr;
+    QToolButton *m_newTabButton = nullptr;
+    QToolButton *m_historyButton = nullptr;
+    QJsonArray m_tabRows;     // open sessions shown in m_sessionTabs
+    QJsonArray m_historyRows; // closed sessions shown in m_historyButton's menu
     QString m_crossed;    // the session whose × is pressed
     bool m_historyOpen = false;
     QPointer<QLineEdit> m_rename; // the name being edited
@@ -197,6 +224,8 @@ private:
     QWidget *m_empty = nullptr;
     QWidget *m_statusBar = nullptr;
     QLabel *m_status = nullptr;
+    QPushButton *m_stop = nullptr;
+    QString m_statusText;
     QVBoxLayout *m_queued = nullptr; // prompts waiting their turn
     QFrame *m_ask = nullptr;
     QLabel *m_question = nullptr;
@@ -206,6 +235,8 @@ private:
     bool m_dictated = false; // the box holds words that were spoken
     QListWidget *m_commands = nullptr;
     QFrame *m_composer = nullptr;
+    QLabel *m_shellBadge = nullptr;
+    bool m_shellMode = false;
     ChatInput *m_input = nullptr;
     QStringList m_sent;           // what the arrows go through, oldest first
     int m_recall = -1;            // how far back in what was sent; -1 when not looking
@@ -228,6 +259,7 @@ private:
     int m_angle = 0;
     qint64 m_startedMs = 0;
     bool m_running = false;
+    bool m_anyRunning = false;
     bool m_follow = true;
     bool m_wantSidebar = true;
     QPushButton *m_undo = nullptr; // under the sessions, for a while after one is removed

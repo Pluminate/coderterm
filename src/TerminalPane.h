@@ -34,6 +34,7 @@ public:
     // Set when the program asks for the user; cleared when the pane is activated.
     void setAttention(bool on);
     bool needsAttention() const { return m_attention; }
+    bool isRunning() const { return m_running; }
 
     void runLastCommand();
     void rerunLastTypedCommand();  // Cmd+R: last command typed in this terminal, else the project run command
@@ -67,6 +68,7 @@ signals:
     void settingsRequested();
     void attentionRequested(TerminalPane *pane);
     void attentionChanged(TerminalPane *pane);
+    void runningChanged(TerminalPane *pane);
 
 protected:
     void resizeEvent(QResizeEvent *e) override;
@@ -75,6 +77,7 @@ protected:
 
 private:
     void layoutPreview();
+    void updateRunning();
     QWidget *makeShell(const QString &directory, QWidget *parent);
     void runCommandInTerminal(const QString &cmd);
 
@@ -90,6 +93,7 @@ private:
     bool m_dark = true;
     bool m_isActive = false;
     bool m_attention = false;
+    bool m_running = false;
 
     QProcess *m_bgProcess = nullptr;
     QString m_bgCommand;

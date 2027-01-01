@@ -396,6 +396,51 @@ private slots:
         QCOMPARE(sent.takeLast().at(0).toJsonObject().value("value").toString(), QStringLiteral("saver"));
     }
 
+    void optionsMenuStaysOpenWhenTogglingOptions() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        QSignalSpy sent(&chat, &ChatView::sent);
+        chat.receive({{"type", "state"},
+                      {"options", QJsonArray{QJsonObject{{"id", "tests"}, {"label", "Always Add Unit Tests"}, {"on", false}},
+                                             QJsonObject{{"id", "review"}, {"label", "Code Review"}, {"on", true}}}}});
+        chat.receive({{"type", "pick"}, {"what", "options"}});
+        auto *menu = chat.findChild<QMenu *>(QStringLiteral("optionsMenu"));
+        QVERIFY(menu);
+        QVERIFY(menu->isVisible());
+
+        QAction *first = menu->actions().at(0);
+        QAction *second = menu->actions().at(1);
+        QAction *addOption = menu->actions().at(3);
+
+        // Clicking a checkable option toggles it and keeps the menu open.
+        QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier, menu->actionGeometry(first).center());
+        QVERIFY(menu->isVisible());
+        QVERIFY(first->isChecked());
+        QCOMPARE(sent.count(), 1);
+        QCOMPARE(sent.last().at(0).toJsonObject().value("id").toString(), QStringLiteral("tests"));
+        QCOMPARE(sent.last().at(0).toJsonObject().value("on").toBool(), true);
+
+        // Clicking another checkable option also toggles it while keeping the menu open.
+        QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier, menu->actionGeometry(second).center());
+        QVERIFY(menu->isVisible());
+        QVERIFY(!second->isChecked());
+        QCOMPARE(sent.count(), 2);
+        QCOMPARE(sent.last().at(0).toJsonObject().value("id").toString(), QStringLiteral("review"));
+        QCOMPARE(sent.last().at(0).toJsonObject().value("on").toBool(), false);
+
+        // Keyboard toggle (Space) also keeps the menu open.
+        menu->setActiveAction(second);
+        QTest::keyClick(menu, Qt::Key_Space);
+        QVERIFY(menu->isVisible());
+        QVERIFY(second->isChecked());
+        QCOMPARE(sent.count(), 3);
+
+        // Non-checkable action ("Add option…") still dismisses the menu.
+        QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier, menu->actionGeometry(addOption).center());
+        QVERIFY(!menu->isVisible());
+    }
+
     void queuedPromptsCanBeEditedAndDropped() {
         ChatView chat(nullptr, true);
         QSignalSpy sent(&chat, &ChatView::sent);
@@ -1426,6 +1471,307 @@ private slots:
         QTest::mouseClick(preview->findChild<QToolButton *>(QStringLiteral("previewClose")), Qt::LeftButton);
         QVERIFY(!preview->isVisible());
         QVERIFY(reply->isVisible());
+    }
+
+    void idleStatusNoteShowsWithoutStopButton() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 500);
+        chat.show();
+        QLabel *status = nullptr;
+        QPushButton *stop = nullptr;
+        for (QPushButton *b : chat.findChildren<QPushButton *>())
+            if (b->text().contains(QStringLiteral("Stop"))) stop = b;
+        QVERIFY(stop);
+        for (QLabel *l : stop->parentWidget()->findChildren<QLabel *>()) status = l;
+        QVERIFY(status);
+
+        chat.receive({{"type", "state"}, {"running", true}});
+        QVERIFY(stop->parentWidget()->isVisible());
+        QVERIFY(stop->isVisible());
+
+        const QString note = QStringLiteral("Turn ended — background tasks won't auto-resume; send a message to check");
+        chat.receive({{"type", "state"}, {"running", false}, {"status", note}});
+        QVERIFY(stop->parentWidget()->isVisible());
+        QVERIFY(!stop->isVisible());
+        QCOMPARE(status->text(), note);
+
+        chat.receive({{"type", "state"}, {"running", false}});
+        QVERIFY(!stop->parentWidget()->isVisible());
+    }
+
+    void responsiveSessionsSwitchBetweenSidebarAndTabs() {
+        ChatView chat(nullptr, true);
+        chat.resize(1100, 700);
+        chat.show();
+        QSignalSpy sent(&chat, &ChatView::sent);
+        const auto session = [](const char *id, const char *title, bool open) {
+            return QJsonObject{{"id", id}, {"title", title}, {"open", open}, {"running", false}};
+        };
+        const QJsonObject state{
+            {"type", "state"},
+            {"session", "a"},
+            {"sessions", QJsonArray{session("a", "Alpha", true), session("b", "Beta", true), session("c", "Past work", false)}}};
+        chat.receive(state);
+
+        auto *sidebar = chat.findChild<QWidget *>(QStringLiteral("sidebar"));
+        auto *list = chat.findChild<QListWidget *>(QStringLiteral("sessions"));
+        auto *tabsBar = chat.findChild<QWidget *>(QStringLiteral("sessionTabsBar"));
+        auto *tabs = chat.findChild<QTabBar *>(QStringLiteral("sessionTabs"));
+        auto *historyBtn = chat.findChild<QToolButton *>(QStringLiteral("historyButton"));
+        QVERIFY(sidebar && list && tabsBar && tabs && historyBtn);
+
+        // Wide: left sidebar is shown, top session tabs are hidden.
+        QVERIFY(!sidebar->isHidden());
+        QVERIFY(tabsBar->isHidden());
+        QCOMPARE(tabs->count(), 2);
+        QCOMPARE(tabs->currentIndex(), 0);
+        QCOMPARE(historyBtn->text(), QStringLiteral("History (1)"));
+
+        // Selecting and closing a session works in sidebar mode.
+        const QRect betaRow = list->visualItemRect(list->item(1));
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, betaRow.center());
+        QCOMPARE(sent.count(), 1);
+        QCOMPARE(sent.takeFirst().at(0).toJsonObject().value("type").toString(), QStringLiteral("open"));
+
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, QPoint(betaRow.right() - 8, betaRow.center().y()));
+        QCOMPARE(sent.count(), 1);
+        {
+            const QJsonObject msg = sent.takeFirst().at(0).toJsonObject();
+            QCOMPARE(msg.value("type").toString(), QStringLiteral("closeSession"));
+            QCOMPARE(msg.value("id").toString(), QStringLiteral("b"));
+        }
+
+        // Narrow (below sidebarThresholdPx): switches to top session tabs and hides the sidebar.
+        chat.resize(620, 700);
+        QCoreApplication::processEvents();
+        QVERIFY(sidebar->isHidden());
+        QVERIFY(!tabsBar->isHidden());
+        QCOMPARE(tabs->count(), 2);
+        QCOMPARE(tabs->tabText(0), QStringLiteral("Alpha"));
+        QCOMPARE(tabs->tabText(1), QStringLiteral("Beta"));
+
+        // Selecting a session via the top tab strip sends "open".
+        QTest::mouseClick(tabs, Qt::LeftButton, {}, tabs->tabRect(1).center());
+        QCOMPARE(sent.count(), 1);
+        {
+            const QJsonObject msg = sent.takeFirst().at(0).toJsonObject();
+            QCOMPARE(msg.value("type").toString(), QStringLiteral("open"));
+            QCOMPARE(msg.value("id").toString(), QStringLiteral("b"));
+        }
+
+        // Closing a session via its tab close button sends "closeSession".
+        auto *closeBtn = qobject_cast<QToolButton *>(tabs->tabButton(1, QTabBar::RightSide));
+        QVERIFY(closeBtn);
+        closeBtn->click();
+        QCOMPARE(sent.count(), 1);
+        {
+            const QJsonObject msg = sent.takeFirst().at(0).toJsonObject();
+            QCOMPARE(msg.value("type").toString(), QStringLiteral("closeSession"));
+            QCOMPARE(msg.value("id").toString(), QStringLiteral("b"));
+        }
+
+        // Widening back above the threshold restores the left sidebar and hides the tab strip.
+        chat.resize(1100, 700);
+        QCoreApplication::processEvents();
+        QVERIFY(!sidebar->isHidden());
+        QVERIFY(tabsBar->isHidden());
+    }
+
+    void layoutOptionsHideTerminalAndFileTabs() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        QDir(tmp.path()).mkpath(QStringLiteral("src"));
+        const QString filePath = tmp.filePath(QStringLiteral("src/sample.cpp"));
+        QFile file(filePath);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("int main() { return 0; }\n");
+        file.close();
+
+        ChatView chat(nullptr, true);
+        chat.setDirectory(tmp.path());
+        chat.setShell([](const QString &, QWidget *parent) { return new QWidget(parent); });
+        chat.resize(1200, 700);
+        chat.show();
+        chat.receive({{"type", "side"}, {"activity", QJsonArray{"Read src/sample.cpp"}}});
+
+        auto *pane = chat.findChild<QWidget *>(QStringLiteral("pane"));
+        QVERIFY(pane && !pane->isHidden());
+        auto *paneTabs = pane->findChild<QTabWidget *>();
+        QVERIFY(paneTabs);
+
+        const auto hasTab = [paneTabs](const QString &name) {
+            for (int i = 0; i < paneTabs->count(); ++i)
+                if (paneTabs->tabText(i) == name) return true;
+            return false;
+        };
+
+        // Defaults match CoderTerm: Terminal and File preview tabs are enabled.
+        QVERIFY(hasTab(QStringLiteral("Terminal")));
+        chat.openFile(filePath, 1, 1);
+        QTRY_VERIFY(hasTab(QStringLiteral("File")));
+
+        // Disabling Terminal and File preview tabs via ChatLayoutOptions removes both and blocks reopening File.
+        ChatLayoutOptions ideOpts = chat.layoutOptions();
+        ideOpts.allowTerminalTab = false;
+        ideOpts.allowFilePreviewTab = false;
+        chat.setLayoutOptions(ideOpts);
+        QCoreApplication::processEvents();
+
+        QVERIFY(!hasTab(QStringLiteral("Terminal")));
+        QVERIFY(!hasTab(QStringLiteral("File")));
+        QVERIFY(hasTab(QStringLiteral("Changes")));
+        QVERIFY(hasTab(QStringLiteral("Media")));
+        QVERIFY(hasTab(QStringLiteral("Activity")));
+        QVERIFY(hasTab(QStringLiteral("Trace")));
+
+        chat.openFile(filePath, 1, 1);
+        QCoreApplication::processEvents();
+        QVERIFY(!hasTab(QStringLiteral("File")));
+
+        // Disabling the right pane hides both the pane and its toggle button.
+        ideOpts.showRightPane = false;
+        chat.setLayoutOptions(ideOpts);
+        QCoreApplication::processEvents();
+        QVERIFY(pane->isHidden());
+        QToolButton *paneBtn = nullptr;
+        for (QToolButton *b : chat.findChildren<QToolButton *>())
+            if (b->accessibleName() == QLatin1String("pane")) paneBtn = b;
+        QVERIFY(paneBtn && paneBtn->isHidden());
+    }
+
+    void runningChangedTracksActiveAndBackgroundSessions() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+
+        QSignalSpy runningSpy(&chat, &ChatView::runningChanged);
+        QVERIFY(!chat.isRunning());
+
+        // Active session starts running.
+        chat.receive({{"type", "state"}, {"session", "a"}, {"running", true},
+                      {"sessions", QJsonArray{QJsonObject{{"id", "a"}, {"title", "Alpha"}, {"running", true}, {"open", true}}}}});
+        QVERIFY(chat.isRunning());
+        QCOMPARE(runningSpy.count(), 1);
+        QCOMPARE(runningSpy.takeFirst().at(0).toBool(), true);
+
+        // Waiting for user answer pauses running state.
+        chat.receive({{"type", "ask"}, {"id", "q1"}, {"question", "Allow?"}});
+        QVERIFY(!chat.isRunning());
+        QCOMPARE(runningSpy.count(), 1);
+        QCOMPARE(runningSpy.takeFirst().at(0).toBool(), false);
+
+        // Clearing the prompt resumes running state.
+        chat.receive({{"type", "ask"}, {"question", ""}});
+        QVERIFY(chat.isRunning());
+        QCOMPARE(runningSpy.count(), 1);
+        QCOMPARE(runningSpy.takeFirst().at(0).toBool(), true);
+
+        // Active session finishes, but another session is still running.
+        chat.receive({{"type", "state"}, {"session", "a"}, {"running", false},
+                      {"sessions", QJsonArray{
+                          QJsonObject{{"id", "a"}, {"title", "Alpha"}, {"running", false}, {"open", true}},
+                          QJsonObject{{"id", "b"}, {"title", "Beta"}, {"running", true}, {"open", true}}
+                      }}});
+        QVERIFY(chat.isRunning());
+        QCOMPARE(runningSpy.count(), 0);
+
+        // All sessions finish.
+        chat.receive({{"type", "state"}, {"session", "a"}, {"running", false},
+                      {"sessions", QJsonArray{
+                          QJsonObject{{"id", "a"}, {"title", "Alpha"}, {"running", false}, {"open", true}},
+                          QJsonObject{{"id", "b"}, {"title", "Beta"}, {"running", false}, {"open", true}}
+                      }}});
+        QVERIFY(!chat.isRunning());
+        QCOMPARE(runningSpy.count(), 1);
+        QCOMPARE(runningSpy.takeFirst().at(0).toBool(), false);
+    }
+
+    void sentMessageShowsImmediatelyAndDeduplicatesEcho() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        QSignalSpy sent(&chat, &ChatView::sent);
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        auto *empty = chat.findChild<QLabel *>(QStringLiteral("empty"));
+        QVERIFY(input && empty);
+        QVERIFY(!empty->isHidden());
+
+        // Idle submit renders the user bubble immediately before any backend echo.
+        QTest::keyClicks(input, "hello world");
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(sent.count(), 1);
+        QVERIFY(empty->isHidden());
+        auto users = chat.findChildren<QTextBrowser *>(QStringLiteral("user"));
+        QCOMPARE(users.size(), 1);
+        QCOMPARE(users.first()->toPlainText(), QStringLiteral("hello world"));
+
+        // Matching backend echo is deduplicated rather than adding a second bubble.
+        chat.receive(item("user", "hello world"));
+        users = chat.findChildren<QTextBrowser *>(QStringLiteral("user"));
+        QCOMPARE(users.size(), 1);
+
+        // A second identical message after the first echo renders a second bubble and deduplicates its echo.
+        QTest::keyClicks(input, "hello world");
+        QTest::keyClick(input, Qt::Key_Return);
+        users = chat.findChildren<QTextBrowser *>(QStringLiteral("user"));
+        QCOMPARE(users.size(), 2);
+        chat.receive(item("user", "hello world"));
+        users = chat.findChildren<QTextBrowser *>(QStringLiteral("user"));
+        QCOMPARE(users.size(), 2);
+
+        // Image attachment optimistic bubble deduplicates against backend's "[Image: name]\n\nAttached: path" format.
+        chat.receive({{"type", "draft"}, {"text", "check [Image #1]"}, {"images", QJsonArray{"/tmp/x/shot.png"}}});
+        QTest::keyClick(input, Qt::Key_Return);
+        users = chat.findChildren<QTextBrowser *>(QStringLiteral("user"));
+        QCOMPARE(users.size(), 3);
+        QCOMPARE(users.last()->toPlainText(), QStringLiteral("check [Image #1]"));
+        chat.receive(item("user", "check [Image: shot.png]\n\nAttached: /tmp/x/shot.png"));
+        users = chat.findChildren<QTextBrowser *>(QStringLiteral("user"));
+        QCOMPARE(users.size(), 3);
+
+        // Slash commands are not rendered as optimistic user bubbles.
+        input->setPlainText(QStringLiteral("/compact"));
+        QTest::keyClick(input, Qt::Key_Escape);
+        QTest::keyClick(input, Qt::Key_Return);
+        users = chat.findChildren<QTextBrowser *>(QStringLiteral("user"));
+        QCOMPARE(users.size(), 3);
+    }
+
+    void queuedMessagesAndResetHandleOptimisticState() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        QVERIFY(input);
+
+        // While running, submitting queues the message and does not insert an optimistic user bubble.
+        chat.receive({{"type", "state"}, {"running", true}});
+        QTest::keyClicks(input, "queued prompt");
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(chat.findChildren<QTextBrowser *>(QStringLiteral("user")).size(), 0);
+
+        // When the backend dequeues and emits the user item, it renders once.
+        chat.receive(item("user", "queued prompt"));
+        auto users = chat.findChildren<QTextBrowser *>(QStringLiteral("user"));
+        QCOMPARE(users.size(), 1);
+        QCOMPARE(users.first()->toPlainText(), QStringLiteral("queued prompt"));
+
+        // Return to idle, submit optimistically, then receive a reset before the echo arrives.
+        chat.receive({{"type", "state"}, {"running", false}});
+        QTest::keyClicks(input, "fresh message");
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(chat.findChildren<QTextBrowser *>(QStringLiteral("user")).size(), 2);
+
+        chat.receive({{"type", "reset"}, {"items", QJsonArray{QJsonObject{{"kind", "user"}, {"body", "fresh message"}}}}});
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        users = chat.findChildren<QTextBrowser *>(QStringLiteral("user"));
+        QCOMPARE(users.size(), 1);
+        QCOMPARE(users.first()->toPlainText(), QStringLiteral("fresh message"));
+
+        // Because reset cleared pending optimistic state, a subsequent matching user item is not swallowed.
+        chat.receive(item("user", "fresh message"));
+        users = chat.findChildren<QTextBrowser *>(QStringLiteral("user"));
+        QCOMPARE(users.size(), 2);
     }
 };
 

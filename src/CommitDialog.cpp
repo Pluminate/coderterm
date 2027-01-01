@@ -149,9 +149,9 @@ void CommitDialog::generateAiMessage() {
         return CoreBridge::settings().toObject().value(QStringLiteral("geminiToken")).toString().trimmed();
     };
     QString token = readToken();
-    if (token.isEmpty()) {
+    if (token.isEmpty() && !CoreBridge::hasAskAgents()) {
         QMessageBox box(QMessageBox::Warning, QStringLiteral("AI Commit"),
-                        QStringLiteral("Gemini API key is not configured."), QMessageBox::Cancel, this);
+                        QStringLiteral("Gemini API key is not configured and askagents CLI was not found."), QMessageBox::Cancel, this);
         auto *openBtn = box.addButton(QStringLiteral("Open Settings"), QMessageBox::AcceptRole);
         box.setDefaultButton(openBtn);
         box.exec();
@@ -160,7 +160,7 @@ void CommitDialog::generateAiMessage() {
         if (!mainWindow) return;
         mainWindow->openSettings();
         token = readToken();
-        if (token.isEmpty()) return;
+        if (token.isEmpty() && !CoreBridge::hasAskAgents()) return;
     }
 
     m_aiBtn->setEnabled(false);

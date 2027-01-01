@@ -31,6 +31,8 @@ public:
             .arg(field, text, edge, accent, list, picked));
     }
 
+    void setExtraPopupWidth(int extra) { m_extraPopupWidth = extra; }
+
     // The list is as wide as its longest entry, however narrow the closed field is.
     void showPopup() override {
         view()->ensurePolished();
@@ -39,7 +41,7 @@ public:
         for (int i = 0; i < count(); ++i) widest = qMax(widest, metrics.horizontalAdvance(itemText(i)));
         view()->setTextElideMode(Qt::ElideNone);
         // Room for the item and list padding, the borders and a scroll bar.
-        view()->setMinimumWidth(qMax(width(), widest + 56));
+        view()->setMinimumWidth(qMax(width(), widest + 56 + m_extraPopupWidth));
         QComboBox::showPopup();
     }
 
@@ -58,4 +60,5 @@ protected:
 
 private:
     bool m_dark;
+    int m_extraPopupWidth = 0;
 };

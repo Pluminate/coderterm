@@ -9,7 +9,7 @@
 #include <QPushButton>
 #include <QToolButton>
 
-class AttentionDot;
+class StatusDot;
 
 class TabItem : public QFrame {
     Q_OBJECT
@@ -24,6 +24,8 @@ public:
     void setCloseable(bool closeable);
     void setAttention(bool on);
     bool hasAttention() const { return m_attention; }
+    void setRunning(bool on);
+    bool isRunning() const { return m_running; }
     void startRename();
     void cancelDrag();
 
@@ -45,6 +47,7 @@ protected:
 private:
     void finishRename();
     void updateElidedTitle();
+    void updateDot();
 
     int m_id = 0;
     QString m_title;
@@ -53,7 +56,9 @@ private:
     bool m_pressing = false;
     bool m_dragging = false;
     bool m_attention = false;
-    AttentionDot *m_dot = nullptr;
+    bool m_running = false;
+    QWidget *m_titleArea = nullptr;
+    StatusDot *m_dot = nullptr;
     QPoint m_dragStartPos;
     QLabel *m_label = nullptr;
     QPushButton *m_closeBtn = nullptr;
@@ -71,6 +76,8 @@ public:
     void setActiveTab(int id);
     void setTabAttention(int id, bool on);
     bool tabHasAttention(int id) const;
+    void setTabRunning(int id, bool on);
+    bool tabIsRunning(int id) const;
     int activeTabId() const { return m_activeId; }
     int count() const { return m_tabs.size(); }
     int tabIdAt(int index) const;

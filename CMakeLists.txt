@@ -34,10 +34,10 @@ add_dependencies(coderterm_core coderterm_core_build)
 
 add_subdirectory(engine)
 target_link_libraries(coderterm_engine PUBLIC coderterm_core)
+add_subdirectory(chat-ui)
 
 set(TP_SOURCES
   src/CheckStyle.h
-  src/DiffCounts.h
   src/RepoSummary.h
   src/ShiftWheel.h
   src/CoreBridge.h
@@ -86,7 +86,7 @@ endif()
 qt_add_executable(coderterm WIN32 src/main.cpp ${TP_SOURCES})
 qt_add_resources(coderterm "icons" PREFIX "/" FILES resources/pluminate.png)
 target_include_directories(coderterm PRIVATE src)
-target_link_libraries(coderterm PRIVATE coderterm_engine coderterm_core Qt6::Widgets Qt6::Concurrent Qt6::Svg Qt6::Network ${TP_HOTKEY_LIBS})
+target_link_libraries(coderterm PRIVATE coderterm_engine coderterm_chat_ui coderterm_core Qt6::Widgets Qt6::Concurrent Qt6::Svg Qt6::Network ${TP_HOTKEY_LIBS})
 if(WIN32)
   target_link_libraries(coderterm PRIVATE dwmapi)
   target_sources(coderterm PRIVATE packaging/coderterm.rc)
@@ -121,7 +121,7 @@ qt_add_executable(chatview_test tests/chatview_test.cpp src/ChatView.cpp src/Cha
   src/CodeSearch.cpp src/FilePreview.cpp src/FilePreview.h src/PluminateLink.cpp engine/qt/FileLinks.cpp
   src/AutoscrollController.cpp src/AutoscrollController.h)
 target_include_directories(chatview_test PRIVATE src engine/qt)
-target_link_libraries(chatview_test PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg Qt6::Test)
+target_link_libraries(chatview_test PRIVATE coderterm_chat_ui Qt6::Widgets Qt6::Network Qt6::Svg Qt6::Test)
 if(APPLE)
   target_link_libraries(chatview_test PRIVATE "-framework CoreFoundation")
 endif()

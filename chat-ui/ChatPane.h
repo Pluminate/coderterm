@@ -38,6 +38,7 @@
 #include <utility>
 
 #include "ChatActivity.h"
+#include "ChatLayoutOptions.h"
 
 // The pictures and films of a session, in as many columns as the pane has room for.
 class MediaGrid : public QListWidget {
@@ -171,7 +172,8 @@ class ChatPane : public QWidget {
 public:
     using DiffHtml = std::function<QString(const QString &)>;
 
-    ChatPane(DiffHtml render, QWidget *parent = nullptr) : QWidget(parent), m_render(std::move(render)) {
+    ChatPane(DiffHtml render, QWidget *parent = nullptr, ChatLayoutOptions options = {})
+        : QWidget(parent), m_render(std::move(render)), m_options(options) {
         setObjectName(QStringLiteral("pane"));
         setAttribute(Qt::WA_StyledBackground);
         auto *layout = new QVBoxLayout(this);
@@ -196,6 +198,11 @@ public:
         m_diff->setLineWrapMode(QTextEdit::NoWrap);
         changes->setStretchFactor(1, 3);
         QObject::connect(m_files, &QListWidget::currentItemChanged, this, [this] { showDiff(); });
+        QObject::connect(m_files, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
+            if (!item || m_options.allowFilePreviewTab || !openFile) return;
+            const QString path = item->toolTip();
+            if (!path.isEmpty()) openFile(path);
+        });
         // A file's path is copied from its row: right-click, or Cmd+C (Ctrl+C).
         m_files->setContextMenuPolicy(Qt::ActionsContextMenu);
         auto *copyPath = new QAction(QStringLiteral("Copy"), m_files);
@@ -226,7 +233,14 @@ public:
         m_lines->close = [this] { expand(nullptr); };
         m_activity->setItemDelegate(m_lines);
         QObject::connect(m_activity, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
-            if (!(QGuiApplication::keyboardModifiers() & (Qt::ShiftModifier | Qt::ControlModifier))) expand(item);
+            if (QGuiApplication::keyboardModifiers() & (Qt::ShiftModifier | Qt::ControlModifier)) return;
+            if (!m_options.allowFilePreviewTab && openFile) {
+                if (const QString path = stepFilePath(item); !path.isEmpty()) {
+                    openFile(path);
+                    return;
+                }
+            }
+            expand(item);
         });
         m_activity->setContextMenuPolicy(Qt::ActionsContextMenu);
         auto *openAction = new QAction(QStringLiteral("Open"), m_activity);
@@ -263,6 +277,15 @@ public:
         QObject::connect(m_tabs, &QTabWidget::currentChanged, this, [this] { startTerminal(); });
     }
 
+    const ChatLayoutOptions &layoutOptions() const { return m_options; }
+    void setLayoutOptions(const ChatLayoutOptions &options) {
+        if (m_options == options) return;
+        m_options = options;
+        syncTerminalTab();
+        if (!m_options.allowFilePreviewTab && m_preview) closeFile();
+    }
+
+    QListWidget *files() const { return m_files; }
     QListWidget *trace() const { return m_activity; }
     static bool &newestFirst() { // one choice for every chat while CoderTerm runs
         static bool newest = true;
@@ -296,16 +319,23 @@ public:
         }
         m_activity->doItemsLayout();
     }
-    std::function<void(const QString &)> openFile; // a file a step names
+    std::function<void(const QString &)> openFile; // a file a step or changed-file row names
+    static QString stepFilePath(const QListWidgetItem *item) {
+        if (!item) return {};
+        const QString line = item->toolTip();
+        for (const char *verb : {"Read ", "Edit ", "Write "}) {
+            if (!line.startsWith(QLatin1String(verb))) continue;
+            QString path = line.mid(int(qstrlen(verb))).trimmed();
+            if (path.startsWith(QStringLiteral("~/"))) path.replace(0, 1, QDir::homePath());
+            return path;
+        }
+        return {};
+    }
     // "Open" on a step: the file it worked on, or else the whole of its line.
     void openStep(QListWidgetItem *item) {
         if (!item) return;
-        const QString line = item->toolTip();
-        for (const char *verb : {"Read ", "Edit ", "Write "}) {
-            if (!line.startsWith(QLatin1String(verb)) || !openFile) continue;
-            QString path = line.mid(int(qstrlen(verb))).trimmed();
-            if (path.startsWith(QStringLiteral("~/"))) path.replace(0, 1, QDir::homePath());
-            return openFile(path);
+        if (openFile) {
+            if (const QString path = stepFilePath(item); !path.isEmpty()) return openFile(path);
         }
         if (m_activity->indexFromItem(item) != m_lines->open) expand(item);
     }
@@ -328,45 +358,57 @@ public:
     std::function<void()> done;
 
     bool hasFiles() const { return m_files->count() + m_media->count() > 0; }
-    bool hasContent() const { return m_preview || m_shellHost || hasSide() || m_talk->count() > 0; }
+    bool hasContent() const {
+        if (!m_options.showRightPane) return false;
+        const bool hasPreview = m_options.allowFilePreviewTab && m_preview && m_tabs->indexOf(m_preview) >= 0;
+        const bool hasShell = m_options.allowTerminalTab && m_shellHost && m_tabs->indexOf(m_shellHost) >= 0;
+        return hasPreview || hasShell || hasSide() || m_talk->count() > 0;
+    }
 
     // A shell of the reader's own, in a tab that starts it when first looked at.
     using MakeShell = std::function<QWidget *(QWidget *parent)>;
     void setShell(MakeShell make) {
         m_makeShell = std::move(make);
-        m_shellHost = new QWidget();
-        m_shellHost->setObjectName(QStringLiteral("paneTerminal"));
-        (new QVBoxLayout(m_shellHost))->setContentsMargins(0, 4, 0, 0);
-        m_tabs->insertTab(4, m_shellHost, QStringLiteral("Terminal")); // after Trace
+        syncTerminalTab();
     }
     QWidget *shell() const { return m_shell; }
-    bool shellShown() const { return m_shellHost && m_tabs->currentWidget() == m_shellHost; }
-    void startTerminal() {
-        if (!shellShown() || isHidden()) return;
+    bool shellShown() const {
+        return m_options.allowTerminalTab && m_shellHost && m_tabs->indexOf(m_shellHost) >= 0
+               && m_tabs->currentWidget() == m_shellHost;
+    }
+    void startTerminal(bool focus = true) {
+        if (!m_options.allowTerminalTab || !m_makeShell || !shellShown() || isHidden()) return;
         if (!m_shell && (m_shell = m_makeShell(m_shellHost))) {
             m_shellHost->layout()->addWidget(m_shell);
             // "exit" ends it; the next visit starts another.
             QObject::connect(m_shell, &QObject::destroyed, this, [this] { m_shell = nullptr; });
         }
-        if (m_shell) m_shell->setFocus();
+        if (focus && m_shell) m_shell->setFocus();
     }
     ChatActivity *conversation() const { return m_talk; }
 
     // A file looked at from the conversation gets a tab of its own, after the three the session fills.
     void showFile(QWidget *preview) {
+        if (!m_options.allowFilePreviewTab || !preview) return;
         if (m_tabs->indexOf(preview) < 0) m_tabs->addTab(preview, QStringLiteral("File"));
         m_preview = preview;
         m_tabs->setCurrentWidget(preview);
     }
     void closeFile() {
-        if (m_preview) m_tabs->removeTab(m_tabs->indexOf(m_preview));
-        if (m_preview) m_preview->hide();
+        if (m_preview) {
+            if (const int idx = m_tabs->indexOf(m_preview); idx >= 0) m_tabs->removeTab(idx);
+            m_preview->hide();
+        }
         m_preview = nullptr;
     }
-    bool fileShown() const { return m_preview && m_tabs->currentWidget() == m_preview; }
+    bool fileShown() const {
+        return m_options.allowFilePreviewTab && m_preview && m_tabs->indexOf(m_preview) >= 0
+               && m_tabs->currentWidget() == m_preview;
+    }
     QTabWidget *tabs() const { return m_tabs; }
-    // Just wide enough for every tab's name.
+    // Just wide enough for every enabled tab's name.
     int tabsWidth() const {
+        if (!m_options.showRightPane || m_tabs->count() == 0) return 0;
         const QMargins around = layout()->contentsMargins();
         return m_tabs->tabBar()->sizeHint().width() + around.left() + around.right() + 2;
     }
@@ -433,7 +475,7 @@ public:
         const int counts[] = {m_files->count(), m_media->count(), int(m_activity->count())};
         const int tab[] = {0, 1, 3}; // Changes, Media, Trace
         // Not from under someone reading a file or the conversation.
-        const bool reading = m_tabs->currentWidget() == m_talk || shellShown() || (m_preview && m_tabs->currentWidget() == m_preview);
+        const bool reading = m_tabs->currentWidget() == m_talk || shellShown() || fileShown();
         for (int i = 0; wasEmpty && !reading && i < 3; ++i) {
             if (counts[i]) { m_tabs->setCurrentIndex(tab[i]); break; }
         }
@@ -614,8 +656,26 @@ private:
         ChatPane *pane;
     };
 
+    void syncTerminalTab() {
+        if (m_options.allowTerminalTab && m_makeShell) {
+            if (!m_shellHost) {
+                m_shellHost = new QWidget(this);
+                m_shellHost->setObjectName(QStringLiteral("paneTerminal"));
+                (new QVBoxLayout(m_shellHost))->setContentsMargins(0, 4, 0, 0);
+            }
+            if (m_tabs->indexOf(m_shellHost) < 0) {
+                const int afterTrace = m_tabs->indexOf(m_tracePage);
+                m_tabs->insertTab(afterTrace >= 0 ? afterTrace + 1 : m_tabs->count(), m_shellHost, QStringLiteral("Terminal"));
+            }
+        } else if (m_shellHost) {
+            if (const int idx = m_tabs->indexOf(m_shellHost); idx >= 0) m_tabs->removeTab(idx);
+            m_shellHost->hide();
+        }
+    }
+
     bool hasSide() const { return m_files->count() + m_media->count() + m_activityData.size() > 0; }
 
+    ChatLayoutOptions m_options;
     ChatActivity *m_talk = nullptr; // what was asked and answered
     MakeShell m_makeShell;
     QWidget *m_shellHost = nullptr;

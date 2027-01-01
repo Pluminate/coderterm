@@ -3,10 +3,10 @@
 
 use crate::git::{file_diff, find_root};
 use crate::proc::run;
-use crate::store::{cstr, to_c};
+use crate::store::{cstr, home_dir, to_c};
 use serde_json::{json, Value};
 use std::ffi::c_char;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const MODELS: &[&str] = &[
@@ -110,6 +110,55 @@ fn call_gemini(token: &str, system_inst: &str, user_prompt: &str) -> Result<Stri
     Err(last_err)
 }
 
+fn find_askagents() -> Option<PathBuf> {
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let cand = dir.join("askagents");
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    let home = home_dir();
+    let fallbacks = [
+        home.join(".local/bin/askagents"),
+        PathBuf::from("/opt/homebrew/bin/askagents"),
+        PathBuf::from("/usr/local/bin/askagents"),
+    ];
+    fallbacks.into_iter().find(|p| p.is_file())
+}
+
+fn call_askagents(cwd: Option<&Path>, system_inst: &str, user_prompt: &str) -> Result<String, String> {
+    let bin = find_askagents()
+        .ok_or_else(|| "Gemini API key is not configured and askagents CLI was not found.".to_string())?;
+    let bin_str = bin.to_string_lossy();
+    let full_prompt = format!("{}\n\n{}", system_inst, user_prompt);
+
+    let mut args = vec!["-p", "-y"];
+    let cwd_str;
+    if let Some(c) = cwd {
+        cwd_str = c.to_string_lossy().into_owned();
+        args.push("-C");
+        args.push(&cwd_str);
+    }
+    args.push(&full_prompt);
+
+    let out = run(&bin_str, &args, cwd, Duration::from_secs(60))
+        .ok_or_else(|| "askagents CLI timed out or failed to start.".to_string())?;
+
+    let cleaned = clean_command(&out.stdout);
+    if out.ok && !cleaned.is_empty() {
+        return Ok(cleaned);
+    }
+
+    let err = out.stderr.trim();
+    if !err.is_empty() {
+        Err(format!("askagents failed: {}", err))
+    } else {
+        Err("askagents returned an empty response.".to_string())
+    }
+}
+
 pub fn ask_ai(token: &str, prompt: &str) -> Result<String, String> {
     call_gemini(token, SYSTEM_PROMPT, prompt)
 }
@@ -135,11 +184,20 @@ pub fn generate_commit_message(token: &str, cwd: &Path, files: &[String]) -> Res
         diff_context
     );
 
-    let res = call_gemini(token, "You are an expert git commit message writer.", &prompt)?;
+    let system_inst = "You are an expert git commit message writer.";
+    let res = if !token.trim().is_empty() {
+        call_gemini(token, system_inst, &prompt)?
+    } else {
+        call_askagents(Some(&root), system_inst, &prompt)?
+    };
     Ok(res.replace('\n', " ").trim().to_string())
 }
 
 // C ABI
+#[no_mangle]
+pub extern "C" fn tp_has_askagents() -> i32 {
+    if find_askagents().is_some() { 1 } else { 0 }
+}
 #[no_mangle]
 pub extern "C" fn tp_ask_ai(token: *const c_char, prompt: *const c_char) -> *mut c_char {
     let r = ask_ai(&cstr(token), &cstr(prompt));

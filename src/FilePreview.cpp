@@ -274,8 +274,22 @@ FilePreview::FilePreview(bool dark, QWidget *parent) : QWidget(parent), m_dark(d
     });
     connect(m_ide, &QPushButton::clicked, this, [this] {
         message({});
-        PluminateLink::open(m_path, m_line, m_column, CodeSearch::repositoryOf(QFileInfo(m_path).absolutePath()), this,
-                            [this](const QString &why) { message(why); });
+        QString project;
+        if (projectDirectory) {
+            const QString dir = projectDirectory();
+            if (!dir.isEmpty()) {
+                const QString cleanDir = QDir::cleanPath(QFileInfo(dir).absoluteFilePath());
+                const QString cleanFile = QDir::cleanPath(QFileInfo(m_path).absoluteFilePath());
+                const QString canonDir = QFileInfo(cleanDir).canonicalFilePath();
+                const QString canonFile = QFileInfo(cleanFile).canonicalFilePath();
+                const bool inside = (cleanDir == QLatin1String("/") && cleanFile.startsWith(QLatin1Char('/')))
+                    || cleanFile.startsWith(cleanDir + QLatin1Char('/'))
+                    || (!canonDir.isEmpty() && !canonFile.isEmpty() && canonFile.startsWith(canonDir + QLatin1Char('/')));
+                if (inside) project = cleanDir;
+            }
+        }
+        if (project.isEmpty()) project = CodeSearch::repositoryOf(QFileInfo(m_path).absolutePath());
+        PluminateLink::open(m_path, m_line, m_column, project, this, [this](const QString &why) { message(why); });
     });
     connect(m_hits, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
         const QString path = item->data(Qt::UserRole).toString();

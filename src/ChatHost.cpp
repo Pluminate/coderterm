@@ -1,5 +1,4 @@
 #include "ChatHost.h"
-#include "TerminalPane.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -31,9 +30,9 @@ ChatHost::ChatHost(QObject *parent) : QObject(parent), m_server(new QLocalServer
 
 QString ChatHost::serverName() const { return m_server->isListening() ? m_server->fullServerName() : QString(); }
 
-QString ChatHost::add(TerminalPane *pane) {
+QString ChatHost::add(QObject *owner, std::function<bool(QLocalSocket *)> onOpen) {
     const QString token = QUuid::createUuid().toString(QUuid::Id128);
-    m_panes.insert(token, pane);
+    m_panes.insert(token, Entry{owner, std::move(onOpen)});
     return token;
 }
 
@@ -44,9 +43,9 @@ void ChatHost::greet(QLocalSocket *socket) {
     }
     disconnect(socket, &QLocalSocket::readyRead, this, nullptr); // the chat reads from here on
     const QJsonObject hello = QJsonDocument::fromJson(socket->readLine()).object();
-    TerminalPane *pane = m_panes.value(hello.value(QLatin1String("token")).toString());
+    const Entry entry = m_panes.value(hello.value(QLatin1String("token")).toString());
     if (hello.value(QLatin1String("type")).toString() != QLatin1String("hello") || hello.value(QLatin1String("v")).toInt() != 1
-        || !pane || !pane->openChat(socket)) {
+        || !entry.owner || !entry.onOpen || !entry.onOpen(socket)) {
         socket->abort();
         return;
     }

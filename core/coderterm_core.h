@@ -41,6 +41,7 @@ char *tp_git_commit(const char *cwd, const char *files_json, const char *message
 char *tp_git_push(const char *cwd, int pull_first);
 
 // ---- AI (JSON replies) ----
+int tp_has_askagents(void);
 char *tp_ask_ai(const char *token, const char *prompt);
 char *tp_generate_commit_message(const char *token, const char *cwd, const char *files_json);
 

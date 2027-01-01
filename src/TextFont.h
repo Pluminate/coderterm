@@ -6,7 +6,12 @@
 // The font chosen in Settings for what is read and typed: the terminal, the chat and the file preview.
 // An empty family means each platform's own.
 namespace TextFont {
-constexpr int kDefaultSize = 13, kSmallest = 9, kLargest = 28;
+constexpr int kBaseSize = 13, kSmallest = 9, kLargest = 28;
+#ifdef Q_OS_MACOS
+constexpr int kDefaultSize = 15;
+#else
+constexpr int kDefaultSize = 13;
+#endif
 inline QString chosenFamily;
 inline int chosenSize = kDefaultSize;
 
@@ -14,8 +19,8 @@ inline void set(const QString &family, int size) {
     chosenFamily = family;
     chosenSize = size < kSmallest || size > kLargest ? kDefaultSize : size;
 }
-// A size picked for the default, in proportion to the chosen one.
-inline int scaled(int px) { return qMax(1, qRound(px * double(chosenSize) / kDefaultSize)); }
+// A size picked for the 13px baseline, in proportion to the chosen one.
+inline int scaled(int px) { return qMax(1, qRound(px * double(chosenSize) / kBaseSize)); }
 inline QStringList monospace() {
     QStringList families{QStringLiteral("Menlo"), QStringLiteral("Consolas")};
     if (!chosenFamily.isEmpty()) families.prepend(chosenFamily);

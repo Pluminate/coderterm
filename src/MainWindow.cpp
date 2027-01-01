@@ -524,7 +524,9 @@ TerminalPane *MainWindow::createPane(const QString &cwd, QWidget *parent) {
         if (p != m_activePane || !isActiveWindow()) p->setAttention(true);
     });
     connect(pane, &TerminalPane::attentionChanged, this,
-            qOverload<TerminalPane *>(&MainWindow::updateTabAttention));
+            qOverload<TerminalPane *>(&MainWindow::updateTabStatus));
+    connect(pane, &TerminalPane::runningChanged, this,
+            qOverload<TerminalPane *>(&MainWindow::updateTabStatus));
     return pane;
 }
 
@@ -535,17 +537,20 @@ void MainWindow::setActivePane(TerminalPane *pane) {
     if (m_activePane) m_activePane->setActive(true);
 }
 
-void MainWindow::updateTabAttention(TerminalPane *pane) {
+void MainWindow::updateTabStatus(TerminalPane *pane) {
     // The pane is usually in a background tab, so search them all.
     for (const auto &t : std::as_const(m_tabs)) {
-        if (t.panes.contains(pane)) updateTabAttention(t);
+        if (t.panes.contains(pane)) updateTabStatus(t);
     }
 }
 
-void MainWindow::updateTabAttention(const TabInfo &tab) {
-    const bool on = std::any_of(tab.panes.begin(), tab.panes.end(),
-                                [](const QPointer<TerminalPane> &p) { return p && p->needsAttention(); });
-    m_tabBar->setTabAttention(tab.id, on);
+void MainWindow::updateTabStatus(const TabInfo &tab) {
+    const bool attention = std::any_of(tab.panes.begin(), tab.panes.end(),
+                                       [](const QPointer<TerminalPane> &p) { return p && p->needsAttention(); });
+    const bool running = std::any_of(tab.panes.begin(), tab.panes.end(),
+                                     [](const QPointer<TerminalPane> &p) { return p && p->isRunning(); });
+    m_tabBar->setTabAttention(tab.id, attention);
+    m_tabBar->setTabRunning(tab.id, running);
 }
 
 void MainWindow::newTab(const QString &cwd) {
@@ -616,7 +621,7 @@ void MainWindow::removePane(TerminalPane *pane) {
         closeTab(t->id);
         return;
     }
-    updateTabAttention(*t);
+    updateTabStatus(*t);
 
     if (m_dropGuide) m_dropGuide->hide();
 

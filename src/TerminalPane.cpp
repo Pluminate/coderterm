@@ -102,8 +102,9 @@ TerminalPane::TerminalPane(const QString &cwd, QWidget *parent)
     connect(m_taskBar, &TaskBar::runTaskRequested, this, &TerminalPane::runBackgroundTask);
 
     if (const QString server = ChatHost::instance()->serverName(); !server.isEmpty()) {
+        const QString token = ChatHost::instance()->add(this, [this](QLocalSocket *socket) { return openChat(socket); });
         m_view->setSpawnEnvironment({{"CODERTERM_CHAT", server.toUtf8()},
-                                     {"CODERTERM_PANE", ChatHost::instance()->add(this).toUtf8()}});
+                                     {"CODERTERM_PANE", token.toUtf8()}});
     }
     m_view->start(cwd);
 }
@@ -133,6 +134,7 @@ void TerminalPane::applyFont() {
 FilePreview *TerminalPane::preview() {
     if (m_preview) return m_preview;
     m_preview = new FilePreview(m_dark, m_split);
+    m_preview->projectDirectory = [this] { return currentDirectory(); };
     m_preview->hide();
     m_split->addWidget(m_preview);
     connect(m_preview, &FilePreview::opened, this, [this] {
@@ -231,6 +233,13 @@ void TerminalPane::setAttention(bool on) {
     if (m_attention == on) return;
     m_attention = on;
     emit attentionChanged(this);
+}
+
+void TerminalPane::updateRunning() {
+    const bool now = (m_chat && m_chat->isRunning()) || m_bgRunning;
+    if (now == m_running) return;
+    m_running = now;
+    emit runningChanged(this);
 }
 
 void TerminalPane::setDark(bool dark) {
@@ -449,6 +458,11 @@ bool TerminalPane::openChat(QLocalSocket *socket) {
     m_aiBar->closeBar();
     m_taskBar->closeBar();
     m_chat = new ChatView(socket, m_dark, this);
+    ChatLayoutOptions chatLayout;
+    chatLayout.allowTerminalTab = true;
+    chatLayout.allowFilePreviewTab = true;
+    chatLayout.showRightPane = true;
+    m_chat->setLayoutOptions(chatLayout);
     closePreview(); // the chat has its own
     m_chat->setDirectory(currentDirectory());
     m_chat->setPaneWidth(CoreBridge::settings().toObject().value(QStringLiteral("chatPaneWidth")).toInt());
@@ -465,6 +479,7 @@ bool TerminalPane::openChat(QLocalSocket *socket) {
     connect(m_chat, &ChatView::settingsRequested, this, &TerminalPane::settingsRequested);
     connect(m_chat, &ChatView::activated, this, [this] { emit activated(this); });
     connect(m_chat, &ChatView::attentionRequested, this, [this] { emit attentionRequested(this); });
+    connect(m_chat, &ChatView::runningChanged, this, [this](bool) { updateRunning(); });
     // Queued: the dialog runs its own loop, and the chat may be gone before it returns.
     connect(m_chat, &ChatView::commitRequested, this, [this](const QString &folder) { openCommitDialog(folder); },
             Qt::QueuedConnection);
@@ -474,10 +489,12 @@ bool TerminalPane::openChat(QLocalSocket *socket) {
         m_chat->hide();
         m_chat->deleteLater();
         m_chat = nullptr;
+        updateRunning();
         m_split->show();
         m_view->show();
         if (focused || m_isActive) m_view->setFocus();
     });
+    updateRunning();
     if (m_isActive) m_chat->focusInput();
     return true;
 }
@@ -521,6 +538,7 @@ void TerminalPane::runBackgroundTask(const QString &cmd) {
     m_bgExitCode = 0;
 
     m_header->setTaskStatus(true, m_bgCommand);
+    updateRunning();
 
     if (!m_bgProcess) {
         m_bgProcess = new QProcess(this);
@@ -549,6 +567,8 @@ void TerminalPane::runBackgroundTask(const QString &cmd) {
         m_bgExitCode = exitCode;
         m_header->setTaskStatus(false, m_bgCommand, exitCode);
         if (m_taskDialog) m_taskDialog->setRunning(false, exitCode);
+        updateRunning();
+        emit attentionRequested(this);
         if (exitCode != 0) {
             QApplication::beep();
         }

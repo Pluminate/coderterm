@@ -1,5 +1,6 @@
 #pragma once
 #include <QWidget>
+#include <functional>
 #include "CodeSearch.h"
 
 class QLabel;
@@ -26,6 +27,8 @@ public:
 
     QString path() const { return m_path; }
     int line() const { return m_line; }
+
+    std::function<QString()> projectDirectory;
 
 signals:
     void opened();  // there is something to show
