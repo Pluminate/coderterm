@@ -70,6 +70,7 @@ signals:
     void activated(); // the user is working in here
     void closed();    // the program has gone
     void commitRequested(const QString &folder);
+    void diffRequested(const QString &folder);
     void settingsRequested(); // the terminal's own: font and appearance
     void paneResized(int width); // the side pane's edge was dragged
     void sidebarResized(int width); // and the sessions column's
@@ -104,6 +105,9 @@ private:
     void writePullRequest(); // its two lines, cut to the width it has
     void showState(const QJsonObject &state);
     void showSessions();
+    void newSession(); // New chat: a placeholder row and tab until the host names the real session
+    void openSession(const QString &id); // switch to an existing session, dropping any pending new-chat placeholder
+    void giveUpNewSession(); // the host never named it: drop the placeholder, send what was held to the current chat
     void dismiss(const QString &id, const QString &title, bool open); // closed, or removed from history
     bool clickCross(QMouseEvent *e);
     void addItem(const QJsonObject &item);
@@ -125,7 +129,7 @@ private:
     void compactPaste();
     void showCompacted(const QJsonObject &message);
     void replacePaste(const QString &with);
-    void previewImage(const QString &path);
+    bool previewImage(const QString &path);
     void readRepo();
     void showCommands();
     void pick(const QString &what);
@@ -290,4 +294,9 @@ private:
     QTimer m_undoFor;
     QString m_removed;
     QString m_titleText;
+    QString m_newSession;            // temporary id of the chat asked for with New; empty once the host has named it
+    QString m_sessionBeforeNew;      // the session that was current when New was pressed
+    bool m_newAcknowledged = false;  // true once the host switched to an unnamed blank session (session == "")
+    QList<QJsonObject> m_heldSends;  // messages written while m_newSession waits for host ack, sent once acknowledged
+    QTimer m_newWait;                // how long askagents has to acknowledge the new chat before it is given up
 };

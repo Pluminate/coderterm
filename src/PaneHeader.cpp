@@ -703,7 +703,10 @@ void PaneHeader::contextMenuEvent(QContextMenuEvent *e) {
 void PaneHeader::addCommitAction(QMenu &menu) {
     auto *commitAct = menu.addAction(MenuStyle::makeIcon(MenuIcons::kGit, m_dark), QStringLiteral("Commit Changes…"));
     connect(commitAct, &QAction::triggered, this, [this] {
-        CommitDialog dlg(m_lastCwd, this);
+        QPointer<PaneHeader> self = this;
+        CommitDialog dlg(m_lastCwd, this, [self] {
+            if (self) self->updateStatus();
+        });
         dlg.exec();
         updateStatus();
     });

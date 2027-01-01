@@ -1348,8 +1348,8 @@ void MainWindow::showDefaultTerminalBannerIfNeeded() {
             proc->deleteLater();
             if (st == QProcess::NormalExit && code == 0) {
                 // Per-user settings: GNOME default terminal + xdg-terminal-exec list.
-                QProcess::execute(QStringLiteral("gsettings"), {QStringLiteral("set"), QStringLiteral("org.gnome.desktop.default-applications.terminal"), QStringLiteral("exec"), self});
-                QProcess::execute(QStringLiteral("gsettings"), {QStringLiteral("set"), QStringLiteral("org.gnome.desktop.default-applications.terminal"), QStringLiteral("exec-arg"), QStringLiteral("-e")});
+                QProcess::startDetached(QStringLiteral("gsettings"), {QStringLiteral("set"), QStringLiteral("org.gnome.desktop.default-applications.terminal"), QStringLiteral("exec"), self});
+                QProcess::startDetached(QStringLiteral("gsettings"), {QStringLiteral("set"), QStringLiteral("org.gnome.desktop.default-applications.terminal"), QStringLiteral("exec-arg"), QStringLiteral("-e")});
                 const QString cfg = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
                 QFile f(cfg + QStringLiteral("/xdg-terminals.list"));
                 if (QDir().mkpath(cfg) && f.open(QIODevice::WriteOnly | QIODevice::Truncate)) f.write("coderterm.desktop\n");

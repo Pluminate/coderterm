@@ -13,8 +13,49 @@
 #include "CoreBridge.h"
 #include "DiffViewerDialog.h"
 
-CommitDialog::CommitDialog(const QString &cwd, QWidget *parent)
-    : QDialog(parent), m_cwd(cwd) {
+struct CommitDialog::PendingCommit {
+    bool active = false;
+    bool push = false;
+    bool pullFirst = false;
+    QString cwd;
+    QString filesJson;
+    std::function<void()> onCommitted;
+    QPointer<QWidget> host;
+};
+
+namespace {
+void runCommitAsync(QPointer<CommitDialog> self,
+                    QPointer<QWidget> host,
+                    std::function<void()> onCommitted,
+                    const QString &cwd,
+                    const QString &filesJson,
+                    const QString &msg,
+                    bool push,
+                    bool pullFirst,
+                    std::function<void(const QJsonObject &)> onFinishedOnDialog) {
+    (void)QtConcurrent::run([self, host, onCommitted = std::move(onCommitted), cwd, filesJson, msg, push, pullFirst, onFinishedOnDialog = std::move(onFinishedOnDialog)] {
+        const auto res = CoreBridge::git::commit(cwd, filesJson, msg, push, pullFirst).toObject();
+        QMetaObject::invokeMethod(qApp, [self, host, onCommitted, res, onFinishedOnDialog] {
+            if (self) {
+                onFinishedOnDialog(res);
+            } else {
+                if (res.value(QStringLiteral("success")).toBool()) {
+                    if (res.contains(QStringLiteral("pushError"))) {
+                        QMessageBox::warning(host, QStringLiteral("Commit Succeeded, Push Failed"), res.value(QStringLiteral("pushError")).toString());
+                    }
+                    if (onCommitted) onCommitted();
+                } else {
+                    QMessageBox::critical(host, QStringLiteral("Commit Error"), res.value(QStringLiteral("error")).toString());
+                }
+            }
+        });
+    });
+}
+} // namespace
+
+CommitDialog::CommitDialog(const QString &cwd, QWidget *parent,
+                           std::function<void()> onCommitted)
+    : QDialog(parent), m_cwd(cwd), m_onCommitted(std::move(onCommitted)) {
     setWindowTitle(QStringLiteral("Git Commit"));
     resize(650, 480);
     setStyleSheet(QStringLiteral(
@@ -53,9 +94,10 @@ CommitDialog::CommitDialog(const QString &cwd, QWidget *parent)
     connect(m_fileList, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
         const QString f = item->data(Qt::UserRole).toString();
         if (!f.isEmpty()) {
-            DiffViewerDialog dlg(m_cwd, f, this);
-            dlg.exec();
-            refreshFiles();
+            auto *dlg = new DiffViewerDialog(m_cwd, f, this);
+            dlg->setAttribute(Qt::WA_DeleteOnClose);
+            connect(dlg, &QDialog::finished, this, [this] { refreshFiles(); });
+            dlg->open();
         }
     });
     rootLayout->addWidget(m_fileList, 1);
@@ -76,8 +118,19 @@ CommitDialog::CommitDialog(const QString &cwd, QWidget *parent)
     rootLayout->addWidget(m_msgEdit);
 
     auto *optRow = new QHBoxLayout();
+    optRow->setSpacing(10);
     m_pullFirstCheck = new QCheckBox(QStringLiteral("Pull first"), this);
     optRow->addWidget(m_pullFirstCheck);
+
+    optRow->addSpacing(6);
+    m_bgCheck = new QCheckBox(QStringLiteral("Run in background"), this);
+    m_bgCheck->setToolTip(QStringLiteral("Close dialog and run Commit / Push in the background"));
+    connect(m_bgCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        if (checked && m_committing) {
+            accept();
+        }
+    });
+    optRow->addWidget(m_bgCheck);
 
     optRow->addStretch();
 
@@ -90,10 +143,12 @@ CommitDialog::CommitDialog(const QString &cwd, QWidget *parent)
     m_pushBtn->setObjectName(QStringLiteral("commitBtn"));
     connect(m_pushBtn, &QPushButton::clicked, this, [this] { doCommit(true); });
     optRow->addWidget(m_pushBtn);
-    optRow->setSpacing(10);
 
     auto *cancelBtn = new QPushButton(QStringLiteral("Cancel"), this);
-    connect(cancelBtn, &QPushButton::clicked, this, &QDialog::reject);
+    connect(cancelBtn, &QPushButton::clicked, this, [this] {
+        if (m_pendingCommit) m_pendingCommit->active = false;
+        reject();
+    });
     optRow->addWidget(cancelBtn);
 
     rootLayout->addLayout(optRow);
@@ -106,30 +161,42 @@ CommitDialog::CommitDialog(const QString &cwd, QWidget *parent)
 }
 
 void CommitDialog::refreshFiles() {
-    m_fileList->clear();
-    const auto filesVal = CoreBridge::git::changedFiles(m_cwd);
-    if (!filesVal.isArray()) return;
+    const uint64_t gen = ++m_refreshGen;
+    m_statusLabel->setText(QStringLiteral("Loading changed files…"));
+    m_statusLabel->setVisible(true);
 
-    for (const auto &item : filesVal.toArray()) {
-        const auto obj = item.toObject();
-        const QString status = obj.value(QStringLiteral("status")).toString();
-        const QString file = obj.value(QStringLiteral("file")).toString();
+    const QString cwd = m_cwd;
+    QPointer<CommitDialog> self = this;
+    (void)QtConcurrent::run([self, gen, cwd] {
+        const auto filesVal = CoreBridge::git::changedFiles(cwd);
+        QMetaObject::invokeMethod(qApp, [self, gen, filesVal] {
+            if (!self || self->m_refreshGen != gen) return;
+            self->m_statusLabel->setVisible(false);
+            self->m_fileList->clear();
+            if (!filesVal.isArray()) return;
 
-        auto *listItem = new QListWidgetItem(QStringLiteral("[%1]  %2").arg(status, file), m_fileList);
-        listItem->setFlags(listItem->flags() | Qt::ItemIsUserCheckable);
-        listItem->setCheckState(Qt::Checked);
-        listItem->setData(Qt::UserRole, file);
+            for (const auto &item : filesVal.toArray()) {
+                const auto obj = item.toObject();
+                const QString status = obj.value(QStringLiteral("status")).toString();
+                const QString file = obj.value(QStringLiteral("file")).toString();
 
-        if (status == QStringLiteral("M")) {
-            listItem->setForeground(QColor(0xf3, 0x9c, 0x12));
-        } else if (status == QStringLiteral("A")) {
-            listItem->setForeground(QColor(0x2e, 0xcc, 0x71));
-        } else if (status == QStringLiteral("D")) {
-            listItem->setForeground(QColor(0xe7, 0x4c, 0x3c));
-        } else {
-            listItem->setForeground(QColor(0x94, 0xa3, 0xb8));
-        }
-    }
+                auto *listItem = new QListWidgetItem(QStringLiteral("[%1]  %2").arg(status, file), self->m_fileList);
+                listItem->setFlags(listItem->flags() | Qt::ItemIsUserCheckable);
+                listItem->setCheckState(Qt::Checked);
+                listItem->setData(Qt::UserRole, file);
+
+                if (status == QStringLiteral("M")) {
+                    listItem->setForeground(QColor(0xf3, 0x9c, 0x12));
+                } else if (status == QStringLiteral("A")) {
+                    listItem->setForeground(QColor(0x2e, 0xcc, 0x71));
+                } else if (status == QStringLiteral("D")) {
+                    listItem->setForeground(QColor(0xe7, 0x4c, 0x3c));
+                } else {
+                    listItem->setForeground(QColor(0x94, 0xa3, 0xb8));
+                }
+            }
+        });
+    });
 }
 
 void CommitDialog::generateAiMessage() {
@@ -163,23 +230,83 @@ void CommitDialog::generateAiMessage() {
         if (token.isEmpty() && !CoreBridge::hasAskAgents()) return;
     }
 
+    m_generatingAi = true;
     m_aiBtn->setEnabled(false);
     Busy::set(m_aiBtn, true, QColor(0xf1, 0xc4, 0x0f));
 
     const QString cwd = m_cwd;
     const QString filesJson = QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(files)).toJson(QJsonDocument::Compact));
+    auto pending = std::make_shared<PendingCommit>();
+    m_pendingCommit = pending;
 
     QPointer<CommitDialog> self = this;
-    (void)QtConcurrent::run([self, token, cwd, filesJson] {
+    (void)QtConcurrent::run([self, pending, token, cwd, filesJson] {
         const auto res = CoreBridge::generateCommitMessage(token, cwd, filesJson).toObject();
-        QMetaObject::invokeMethod(qApp, [self, res] {
-            if (!self) return;
-            self->m_aiBtn->setEnabled(true);
-            Busy::set(self->m_aiBtn, false);
+        QMetaObject::invokeMethod(qApp, [self, pending, res] {
+            if (self) {
+                self->m_generatingAi = false;
+                self->m_aiBtn->setEnabled(true);
+                Busy::set(self->m_aiBtn, false);
+            }
+
             if (res.value(QStringLiteral("success")).toBool()) {
-                self->m_msgEdit->setPlainText(res.value(QStringLiteral("message")).toString());
+                const QString msg = res.value(QStringLiteral("message")).toString().trimmed();
+                if (self) {
+                    self->m_msgEdit->setPlainText(msg);
+                }
+                if (pending->active) {
+                    pending->active = false;
+                    if (msg.isEmpty()) {
+                        if (self) {
+                            self->m_committing = false;
+                            for (QPushButton *button : {self->m_commitBtn, self->m_pushBtn}) {
+                                button->setEnabled(true);
+                                Busy::set(button, false);
+                            }
+                            QMessageBox::warning(self, QStringLiteral("AI Commit"), QStringLiteral("Generated commit message was empty."));
+                        } else {
+                            QMessageBox::warning(pending->host, QStringLiteral("AI Commit"), QStringLiteral("Generated commit message was empty."));
+                        }
+                        return;
+                    }
+                    runCommitAsync(
+                        self, pending->host, pending->onCommitted,
+                        pending->cwd, pending->filesJson, msg,
+                        pending->push, pending->pullFirst,
+                        [self](const QJsonObject &commitRes) {
+                            self->m_committing = false;
+                            for (QPushButton *button : {self->m_commitBtn, self->m_pushBtn}) {
+                                button->setEnabled(true);
+                                Busy::set(button, false);
+                            }
+                            if (commitRes.value(QStringLiteral("success")).toBool()) {
+                                if (commitRes.contains(QStringLiteral("pushError"))) {
+                                    QMessageBox::warning(self, QStringLiteral("Commit Succeeded, Push Failed"), commitRes.value(QStringLiteral("pushError")).toString());
+                                }
+                                emit self->committed();
+                                if (self->m_onCommitted) self->m_onCommitted();
+                                self->accept();
+                            } else {
+                                QMessageBox::critical(self, QStringLiteral("Commit Error"), commitRes.value(QStringLiteral("error")).toString());
+                            }
+                        });
+                }
             } else {
-                QMessageBox::warning(self, QStringLiteral("AI Commit"), res.value(QStringLiteral("error")).toString());
+                const QString err = res.value(QStringLiteral("error")).toString();
+                if (self) {
+                    if (pending->active) {
+                        pending->active = false;
+                        self->m_committing = false;
+                        for (QPushButton *button : {self->m_commitBtn, self->m_pushBtn}) {
+                            button->setEnabled(true);
+                            Busy::set(button, false);
+                        }
+                    }
+                    QMessageBox::warning(self, QStringLiteral("AI Commit"), err);
+                } else if (pending->active) {
+                    pending->active = false;
+                    QMessageBox::warning(pending->host, QStringLiteral("AI Commit"), err);
+                }
             }
         });
     });
@@ -198,25 +325,50 @@ void CommitDialog::doCommit(bool push) {
         return;
     }
 
+    const QString cwd = m_cwd;
+    const QString filesJson = QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(files)).toJson(QJsonDocument::Compact));
+    const bool pullFirst = m_pullFirstCheck->isChecked();
+    const bool runInBg = m_bgCheck->isChecked();
+    auto onCommitted = m_onCommitted;
+    QPointer<QWidget> host = parentWidget() ? parentWidget()->window() : nullptr;
+
     const QString msg = m_msgEdit->toPlainText().trimmed();
     if (msg.isEmpty()) {
+        if (m_generatingAi && m_pendingCommit) {
+            m_pendingCommit->active = true;
+            m_pendingCommit->push = push;
+            m_pendingCommit->pullFirst = pullFirst;
+            m_pendingCommit->cwd = cwd;
+            m_pendingCommit->filesJson = filesJson;
+            m_pendingCommit->onCommitted = onCommitted;
+            m_pendingCommit->host = host;
+
+            m_committing = true;
+            if (runInBg) {
+                accept();
+            } else {
+                QPushButton *pressed = push ? m_pushBtn : m_commitBtn;
+                for (QPushButton *button : {m_commitBtn, m_pushBtn}) button->setEnabled(false);
+                Busy::set(pressed, true, Qt::white);
+            }
+            return;
+        }
         QMessageBox::information(this, QStringLiteral("Commit"), QStringLiteral("Please enter a commit message."));
         return;
     }
 
+    m_committing = true;
     QPushButton *pressed = push ? m_pushBtn : m_commitBtn;
-    for (QPushButton *button : {m_commitBtn, m_pushBtn}) button->setEnabled(false);
-    Busy::set(pressed, true, Qt::white);
-
-    const QString cwd = m_cwd;
-    const QString filesJson = QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(files)).toJson(QJsonDocument::Compact));
-    const bool pullFirst = m_pullFirstCheck->isChecked();
+    if (!runInBg) {
+        for (QPushButton *button : {m_commitBtn, m_pushBtn}) button->setEnabled(false);
+        Busy::set(pressed, true, Qt::white);
+    }
 
     QPointer<CommitDialog> self = this;
-    (void)QtConcurrent::run([self, cwd, filesJson, msg, push, pullFirst, pressed] {
-        const auto res = CoreBridge::git::commit(cwd, filesJson, msg, push, pullFirst).toObject();
-        QMetaObject::invokeMethod(qApp, [self, res, pressed] {
-            if (!self) return; // the buttons went with it
+    runCommitAsync(
+        self, host, std::move(onCommitted), cwd, filesJson, msg, push, pullFirst,
+        [self, pressed](const QJsonObject &res) {
+            self->m_committing = false;
             for (QPushButton *button : {self->m_commitBtn, self->m_pushBtn}) button->setEnabled(true);
             Busy::set(pressed, false);
 
@@ -225,10 +377,14 @@ void CommitDialog::doCommit(bool push) {
                     QMessageBox::warning(self, QStringLiteral("Commit Succeeded, Push Failed"), res.value(QStringLiteral("pushError")).toString());
                 }
                 emit self->committed();
+                if (self->m_onCommitted) self->m_onCommitted();
                 self->accept();
             } else {
                 QMessageBox::critical(self, QStringLiteral("Commit Error"), res.value(QStringLiteral("error")).toString());
             }
         });
-    });
+
+    if (runInBg) {
+        accept();
+    }
 }

@@ -33,7 +33,9 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QLocalServer>
 #include <QLocalSocket>
+#include <QUuid>
 #include <QScrollArea>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -59,6 +61,32 @@ private:
         return {{"type", "item"}, {"item", QJsonObject{{"kind", kind}, {"body", body}, {"title", body}, {"aside", aside}}}};
     }
     static QJsonObject delta(const QString &text) { return {{"type", "delta"}, {"text", text}}; }
+    // A connected pair: the chat reads and writes chatEnd, and the program end reads what the chat sent.
+    static void connectPair(QLocalServer &server, QLocalSocket &program, QLocalSocket *&chatEnd) {
+        const QString name = QStringLiteral("cvt-%1").arg(QUuid::createUuid().toString(QUuid::Id128));
+        QVERIFY(server.listen(name));
+        program.connectToServer(name);
+        QVERIFY(server.waitForNewConnection(3000));
+        chatEnd = server.nextPendingConnection();
+        QVERIFY(chatEnd);
+        chatEnd->setParent(&server);
+        QVERIFY(program.waitForConnected(3000));
+        QCOMPARE(chatEnd->state(), QLocalSocket::ConnectedState);
+    }
+    // Every message the chat has written to the program so far.
+    static QList<QJsonObject> written(QLocalSocket &program) {
+        QByteArray data = program.readAll();
+        while (program.waitForReadyRead(50)) data += program.readAll();
+        QList<QJsonObject> out;
+        for (const QByteArray &line : data.split('\n'))
+            if (!line.isEmpty()) out << QJsonDocument::fromJson(line).object();
+        return out;
+    }
+    static int sendsIn(const QList<QJsonObject> &messages) {
+        int n = 0;
+        for (const QJsonObject &m : messages) n += m.value("type").toString() == QLatin1String("send");
+        return n;
+    }
 
 private slots:
     void aMiddleClickScrollsUntilTheNextOne() {
@@ -465,6 +493,12 @@ private slots:
         QCOMPARE(sent.takeFirst().at(0).toJsonObject().value("action").toString(), QStringLiteral("pull"));
         button("commit")->click();
         QCOMPARE(commit.takeFirst().at(0).toString(), QStringLiteral("/tmp/p"));
+        QSignalSpy diff(&chat, &ChatView::diffRequested);
+        auto *changes = chat.findChild<QLabel *>(QStringLiteral("uncommitted"));
+        QVERIFY(changes);
+        QTest::mouseClick(changes, Qt::LeftButton);
+        QCOMPARE(diff.count(), 1);
+        QCOMPARE(diff.takeFirst().at(0).toString(), QStringLiteral("/tmp/p"));
         chat.receive({{"type", "state"}, {"git", QJsonObject{{"folder", "/tmp/p"}, {"action", "push"}}}});
         QVERIFY(!button("commit")->isEnabled());
         const int width = button("push")->sizeHint().width();
@@ -1899,6 +1933,207 @@ private slots:
         chat.receive(item("user", "fresh message"));
         users = chat.findChildren<QTextBrowser *>(QStringLiteral("user"));
         QCOMPARE(users.size(), 2);
+    }
+
+    void aSubmitWhileReplyingShowsAtOnceAndQueuesOnce() {
+        QLocalServer server;
+        QLocalSocket program;
+        QLocalSocket *chatEnd = nullptr;
+        connectPair(server, program, chatEnd);
+        ChatView chat(chatEnd, true);
+        chat.resize(900, 600);
+        chat.show();
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        QVERIFY(input);
+        chat.receive({{"type", "state"}, {"running", true}});
+
+        // The bubble is there before any echo, and the message goes out once.
+        QTest::keyClicks(input, "queued once");
+        QTest::keyClick(input, Qt::Key_Return);
+        auto users = chat.findChildren<QTextBrowser *>(QStringLiteral("user"));
+        QCOMPARE(users.size(), 1);
+        QCOMPARE(users.first()->toPlainText(), QStringLiteral("queued once"));
+        QCOMPARE(sendsIn(written(program)), 1);
+
+        // Exactly one entry is queued for it: the first echo is matched to it, so a second identical echo adds a bubble.
+        chat.receive(item("user", "queued once"));
+        QCOMPARE(chat.findChildren<QTextBrowser *>(QStringLiteral("user")).size(), 1);
+        chat.receive(item("user", "queued once"));
+        QCOMPARE(chat.findChildren<QTextBrowser *>(QStringLiteral("user")).size(), 2);
+    }
+
+    void hostEchoOfASentMessageDoesNotRepeatTheBubble() {
+        QLocalServer server;
+        QLocalSocket program;
+        QLocalSocket *chatEnd = nullptr;
+        connectPair(server, program, chatEnd);
+        ChatView chat(chatEnd, true);
+        chat.resize(900, 600);
+        chat.show();
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        QVERIFY(input);
+        chat.receive({{"type", "state"}, {"running", false}});
+
+        QTest::keyClicks(input, "hello echo");
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(chat.findChildren<QTextBrowser *>(QStringLiteral("user")).size(), 1);
+
+        chat.receive(item("user", "hello echo"));
+        auto users = chat.findChildren<QTextBrowser *>(QStringLiteral("user"));
+        QCOMPARE(users.size(), 1);
+        QCOMPARE(users.first()->toPlainText(), QStringLiteral("hello echo"));
+        QCOMPARE(sendsIn(written(program)), 1);
+    }
+
+    void newChatShowsAPlaceholderAtOnceThenTakesTheHostsName() {
+        QLocalServer server;
+        QLocalSocket program;
+        QLocalSocket *chatEnd = nullptr;
+        connectPair(server, program, chatEnd);
+        ChatView chat(chatEnd, true);
+        chat.resize(1200, 700);
+        chat.show();
+        chat.receive({{"type", "state"}, {"session", "a"}, {"title", "first"},
+                      {"sessions", QJsonArray{QJsonObject{{"id", "a"}, {"title", "first"}, {"open", true}}}}});
+        auto *list = chat.findChild<QListWidget *>(QStringLiteral("sessions"));
+        auto *newChat = chat.findChild<QPushButton *>(QStringLiteral("newChat"));
+        QVERIFY(list && newChat);
+        QCOMPARE(list->count(), 1);
+
+        // Pressing New shows a placeholder row at once, without waiting for the host.
+        newChat->click();
+        QCOMPARE(list->count(), 2);
+        QCOMPARE(list->item(1)->text(), QStringLiteral("New chat"));
+        QVERIFY(list->item(1)->data(Qt::UserRole).toString().startsWith(QStringLiteral("pending-")));
+        const auto sent = written(program);
+        bool asked = false;
+        for (const QJsonObject &m : sent) asked |= m.value("type").toString() == QLatin1String("new");
+        QVERIFY(asked);
+
+        // The host names the new session: the placeholder gives way to that id.
+        chat.receive({{"type", "state"}, {"session", "b"}, {"title", "New chat"},
+                      {"sessions", QJsonArray{QJsonObject{{"id", "a"}, {"title", "first"}, {"open", true}},
+                                              QJsonObject{{"id", "b"}, {"title", "New chat"}, {"open", true}}}}});
+        QCOMPARE(list->count(), 2);
+        QCOMPARE(list->item(1)->data(Qt::UserRole).toString(), QStringLiteral("b"));
+        for (int i = 0; i < list->count(); ++i)
+            QVERIFY(!list->item(i)->data(Qt::UserRole).toString().startsWith(QStringLiteral("pending-")));
+    }
+
+    void newChatWithEmptyHostSessionSendsAndClearsPlaceholder() {
+        QLocalServer server;
+        QLocalSocket program;
+        QLocalSocket *chatEnd = nullptr;
+        connectPair(server, program, chatEnd);
+        ChatView chat(chatEnd, true);
+        chat.resize(1200, 700);
+        chat.show();
+        chat.receive({{"type", "state"}, {"session", "a"}, {"title", "first"},
+                      {"sessions", QJsonArray{QJsonObject{{"id", "a"}, {"title", "first"}, {"open", true}}}}});
+        auto *list = chat.findChild<QListWidget *>(QStringLiteral("sessions"));
+        auto *newChat = chat.findChild<QPushButton *>(QStringLiteral("newChat"));
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        QVERIFY(list && newChat && input);
+
+        // Press New, then host replies like askagents: empty session id until the first message is sent.
+        newChat->click();
+        (void)written(program);
+        chat.receive({{"type", "state"}, {"session", ""}, {"title", "New session"},
+                      {"sessions", QJsonArray{QJsonObject{{"id", "a"}, {"title", "first"}, {"open", true}}}}});
+        chat.receive({{"type", "reset"}, {"items", QJsonArray{}}});
+        QCOMPARE(list->count(), 2);
+        QVERIFY(list->item(1)->data(Qt::UserRole).toString().startsWith(QStringLiteral("pending-")));
+
+        // Submitting on the unnamed new session must send immediately instead of trapping in m_heldSends.
+        QTest::keyClicks(input, "hello new");
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(sendsIn(written(program)), 1);
+
+        // Once the host creates and names the session, the placeholder is replaced by the real id.
+        chat.receive({{"type", "state"}, {"session", "b"}, {"title", "hello new"}, {"running", true},
+                      {"sessions", QJsonArray{QJsonObject{{"id", "a"}, {"title", "first"}, {"open", true}},
+                                              QJsonObject{{"id", "b"}, {"title", "hello new"}, {"open", true}, {"running", true}}}}});
+        QCOMPARE(list->count(), 2);
+        QCOMPARE(list->item(1)->data(Qt::UserRole).toString(), QStringLiteral("b"));
+
+        // Pressing New then switching back to the previous session clears the placeholder too.
+        newChat->click();
+        (void)written(program);
+        QCOMPARE(list->count(), 3);
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, list->visualItemRect(list->item(1)).center());
+        chat.receive({{"type", "state"}, {"session", "b"}, {"title", "hello new"},
+                      {"sessions", QJsonArray{QJsonObject{{"id", "a"}, {"title", "first"}, {"open", true}},
+                                              QJsonObject{{"id", "b"}, {"title", "hello new"}, {"open", true}}}}});
+        QTRY_COMPARE(list->count(), 2);
+        for (int i = 0; i < list->count(); ++i)
+            QVERIFY(!list->item(i)->data(Qt::UserRole).toString().startsWith(QStringLiteral("pending-")));
+    }
+
+    void submitWithNoConnectionStaysVisibleAsPending() {
+        QLocalSocket socket; // never connected
+        ChatView chat(&socket, true);
+        chat.resize(900, 600);
+        chat.show();
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        QVERIFY(input);
+        QSignalSpy sent(&chat, &ChatView::sent);
+
+        QTest::keyClicks(input, "offline");
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(sent.count(), 1);
+        auto users = chat.findChildren<QTextBrowser *>(QStringLiteral("user"));
+        QCOMPARE(users.size(), 1);
+        QCOMPARE(users.first()->toPlainText(), QStringLiteral("offline"));
+        QVERIFY(!users.first()->isHidden());
+
+        // The user is told it was not sent, and the text stays in the chat rather than vanishing.
+        auto *note = chat.findChild<QLabel *>(QStringLiteral("notSent"));
+        QVERIFY(note && !note->isHidden());
+    }
+
+    void clickingImageLinkInReplyOpensPopupDialog() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir(dir.path()).mkpath(QStringLiteral("my shots"));
+        QImage img(40, 30, QImage::Format_RGB32);
+        img.fill(Qt::blue);
+        const QString imgPath = dir.filePath(QStringLiteral("my shots/long_paste_composer.png"));
+        QVERIFY(img.save(imgPath));
+
+        ChatView chat(nullptr, true);
+        chat.resize(900, 700);
+        chat.show();
+        const QString url = QUrl::fromLocalFile(imgPath).toString(QUrl::FullyEncoded);
+        chat.receive(delta(QStringLiteral("Here is a screenshot: [long_paste_composer.png](%1)").arg(url)));
+        QTRY_VERIFY(transcript(chat).contains(QStringLiteral("long_paste_composer.png")));
+
+        QTextBrowser *reply = nullptr;
+        for (QTextBrowser *text : chat.findChildren<QTextBrowser *>())
+            if (text->toPlainText().contains(QStringLiteral("long_paste_composer.png"))) reply = text;
+        QVERIFY(reply);
+
+        QTextCursor cursor = reply->document()->find(QStringLiteral("long_paste_composer.png"));
+        cursor.setPosition(cursor.selectionStart());
+        const QPoint at = reply->cursorRect(cursor).center() + QPoint(3, 0);
+        QTest::mouseClick(reply->viewport(), Qt::LeftButton, Qt::NoModifier, at);
+        QCoreApplication::processEvents();
+
+        auto *view = chat.findChild<QDialog *>(QStringLiteral("imagePreview"));
+        QVERIFY(view);
+        QCOMPARE(view->windowTitle(), QStringLiteral("long_paste_composer.png"));
+        // FilePreview should not have opened for an image.
+        auto *preview = chat.findChild<FilePreview *>();
+        QVERIFY(!preview || !preview->isVisible());
+        view->close();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+        // Direct openFile on an image also opens the popup dialog.
+        chat.openFile(imgPath, 0, 1);
+        QCoreApplication::processEvents();
+        view = chat.findChild<QDialog *>(QStringLiteral("imagePreview"));
+        QVERIFY(view);
+        QCOMPARE(view->windowTitle(), QStringLiteral("long_paste_composer.png"));
+        view->close();
     }
 
     // Quitting destroys the host with the application; a pane told of it then would call into widgets.

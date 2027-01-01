@@ -13,9 +13,12 @@
 #include <QTimer>
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -31,20 +34,42 @@
 #endif
 
 namespace {
+constexpr int kMaxSamplesPerHang = 5;
+constexpr int kMaxArchivedReports = 20;
+
 char g_header[256];
 std::atomic<unsigned> g_beat{0};
+std::atomic<bool> g_sampling{false};
+static_assert(std::atomic<bool>::is_always_lock_free, "g_sampling must be lock-free for signal safety");
+
+void formatUtcTimestamp(char *buf, size_t size) {
+    const std::time_t now = std::time(nullptr);
+    std::tm utc{};
+#ifdef Q_OS_WIN
+    gmtime_s(&utc, &now);
+#else
+    gmtime_r(&now, &utc);
+#endif
+    if (std::strftime(buf, size, "%Y-%m-%dT%H:%M:%SZ", &utc) == 0 && size > 0) buf[0] = '\0';
+}
 
 #ifdef Q_OS_WIN
 HANDLE g_file = INVALID_HANDLE_VALUE;
 void put(const char *text) {
+    if (g_file == INVALID_HANDLE_VALUE || !text) return;
     DWORD written = 0;
     WriteFile(g_file, text, DWORD(std::strlen(text)), &written, nullptr);
+}
+void flushFile() {
+    if (g_file != INVALID_HANDLE_VALUE) FlushFileBuffers(g_file);
 }
 
 LONG WINAPI crashed(EXCEPTION_POINTERS *what) {
     char line[MAX_PATH + 64];
+    char ts[32];
+    formatUtcTimestamp(ts, sizeof ts);
     put(g_header);
-    std::snprintf(line, sizeof line, "Crashed: exception 0x%08lx\n", what->ExceptionRecord->ExceptionCode);
+    std::snprintf(line, sizeof line, "[%s] Crashed: exception 0x%08lx\n", ts, what->ExceptionRecord->ExceptionCode);
     put(line);
     void *frames[48];
     const USHORT count = CaptureStackBackTrace(0, 48, frames, nullptr);
@@ -59,12 +84,47 @@ LONG WINAPI crashed(EXCEPTION_POINTERS *what) {
                       static_cast<unsigned long long>(static_cast<char *>(frames[i]) - reinterpret_cast<char *>(module)));
         put(line);
     }
+    flushFile();
     return EXCEPTION_CONTINUE_SEARCH; // Windows' own reporting still happens
 }
 #else
 int g_file = -1;
 pthread_t g_window;
-void put(const char *text) { (void)!::write(g_file, text, std::strlen(text)); }
+void put(const char *text) {
+    if (g_file < 0 || !text) return;
+    const char *p = text;
+    size_t len = std::strlen(text);
+    while (len > 0) {
+        const ssize_t n = ::write(g_file, p, len);
+        if (n <= 0) {
+            if (n < 0 && errno == EINTR) continue;
+            break;
+        }
+        p += n;
+        len -= size_t(n);
+    }
+}
+void flushFile() {
+    if (g_file >= 0) (void)::fsync(g_file);
+}
+void putEpochPrefix() {
+    // Async-signal-safe decimal formatting of POSIX epoch seconds.
+    long long secs = static_cast<long long>(::time(nullptr));
+    char buf[32];
+    int pos = int(sizeof buf) - 1;
+    buf[pos] = '\0';
+    if (secs <= 0) {
+        buf[--pos] = '0';
+    } else {
+        while (secs > 0 && pos > 0) {
+            buf[--pos] = char('0' + (secs % 10));
+            secs /= 10;
+        }
+    }
+    put("[epoch=");
+    put(buf + pos);
+    put("] ");
+}
 void stack() {
     void *frames[48];
     backtrace_symbols_fd(frames, backtrace(frames, 48), g_file);
@@ -73,14 +133,20 @@ void stack() {
 // Only what is safe inside a signal handler: no allocation, no Qt.
 void crashed(int signal) {
     put(g_header);
+    putEpochPrefix();
     put("Crashed: ");
     put(signal == SIGSEGV ? "SIGSEGV" : signal == SIGABRT ? "SIGABRT" : signal == SIGBUS ? "SIGBUS" : signal == SIGFPE ? "SIGFPE" : "SIGILL");
     put("\n");
     stack();
+    flushFile();
     ::signal(signal, SIG_DFL);
     ::raise(signal); // die as it would have
 }
-void whereStuck(int) { stack(); }
+void whereStuck(int) {
+    stack();
+    flushFile();
+    g_sampling.store(false, std::memory_order_release);
+}
 #endif
 
 // Looks every beat for the sign of life the window's thread gives.
@@ -91,21 +157,82 @@ struct Watchdog {
     bool stop = false;
 
     void run(int beatMs, int misses) {
-        unsigned seen = 0;
+        unsigned seen = g_beat.load();
         int missed = 0;
+        int samplesTaken = 0;
+        auto lastBeatAt = std::chrono::steady_clock::now();
+        auto hangStartedAt = lastBeatAt;
         std::unique_lock<std::mutex> lock(mutex);
         while (!wake.wait_for(lock, std::chrono::milliseconds(beatMs), [this] { return stop; })) {
+            const auto now = std::chrono::steady_clock::now();
             const unsigned beat = g_beat.load();
             if (beat != seen) {
-                if (missed >= misses) put("It answered again.\n");
+                if (missed >= misses) {
+                    // Give an in-flight SIGUSR2 backtrace a brief moment to finish before logging recovery.
+                    for (int i = 0; i < 10 && g_sampling.load(std::memory_order_acquire); ++i)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    char ts[32];
+                    formatUtcTimestamp(ts, sizeof ts);
+                    const auto hungMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - hangStartedAt).count();
+                    char line[160];
+                    std::snprintf(line, sizeof line, "[%s] It answered again after %lld ms (%d missed beats).\n",
+                                  ts, static_cast<long long>(hungMs), missed);
+                    put(line);
+                    flushFile();
+                }
                 seen = beat;
                 missed = 0;
-            } else if (++missed == misses) {
-                put(g_header);
-                put("Stopped responding. The window's thread was here:\n");
+                samplesTaken = 0;
+                lastBeatAt = now;
+            } else {
+                ++missed;
+                if (missed == misses) {
+                    hangStartedAt = lastBeatAt;
+                    char ts[32];
+                    formatUtcTimestamp(ts, sizeof ts);
+                    const auto hungMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - hangStartedAt).count();
+                    char line[192];
+                    std::snprintf(line, sizeof line,
+                                  "[%s] Stopped responding (missed %d beats, ~%lld ms). The window's thread was here:\n",
+                                  ts, missed, static_cast<long long>(hungMs));
+                    put(g_header);
+                    put(line);
+                    flushFile();
+                    samplesTaken = 1;
 #ifndef Q_OS_WIN
-                pthread_kill(g_window, SIGUSR2);
+                    g_sampling.store(true, std::memory_order_release);
+                    pthread_kill(g_window, SIGUSR2);
 #endif
+                } else if (missed > misses && (missed % misses) == 0 && samplesTaken < kMaxSamplesPerHang) {
+                    char ts[32];
+                    formatUtcTimestamp(ts, sizeof ts);
+                    const auto hungMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - hangStartedAt).count();
+                    ++samplesTaken;
+                    char line[224];
+#ifndef Q_OS_WIN
+                    if (g_sampling.load(std::memory_order_acquire)) {
+                        std::snprintf(line, sizeof line,
+                                      "[%s] Still not responding (missed %d beats, ~%lld ms). Previous sample still pending.\n",
+                                      ts, missed, static_cast<long long>(hungMs));
+                        put(line);
+                        flushFile();
+                    } else {
+                        std::snprintf(line, sizeof line,
+                                      "[%s] Still not responding (missed %d beats, ~%lld ms). Sample %d:\n",
+                                      ts, missed, static_cast<long long>(hungMs), samplesTaken);
+                        put(line);
+                        flushFile();
+                        g_sampling.store(true, std::memory_order_release);
+                        pthread_kill(g_window, SIGUSR2);
+                    }
+#else
+                    std::snprintf(line, sizeof line,
+                                  "[%s] Still not responding (missed %d beats, ~%lld ms). Sample %d:\n",
+                                  ts, missed, static_cast<long long>(hungMs), samplesTaken);
+                    put(line);
+                    flushFile();
+#endif
+                }
             }
         }
     }
@@ -155,7 +282,7 @@ void CrashReport::install(const QString &folder, int beatMs, int misses) {
     action.sa_flags = SA_ONSTACK;
     for (int signal : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) sigaction(signal, &action, nullptr);
     action.sa_handler = whereStuck;
-    action.sa_flags = SA_RESTART;
+    action.sa_flags = SA_RESTART | SA_ONSTACK;
     sigaction(SIGUSR2, &action, nullptr);
 #endif
 
@@ -167,22 +294,52 @@ void CrashReport::install(const QString &folder, int beatMs, int misses) {
     QObject::connect(qApp, &QCoreApplication::aboutToQuit, qApp, [] { watchdog.end(); });
 }
 
+QString CrashReport::historyFolder(const QString &folder) {
+    return folder + QStringLiteral("/history");
+}
+
+QStringList CrashReport::recentReports(const QString &folder, int limit) {
+    const QString history = historyFolder(folder);
+    const QStringList names = QDir(history).entryList({QStringLiteral("*.txt")}, QDir::Files, QDir::Name | QDir::Reversed);
+    QStringList paths;
+    const int count = limit > 0 ? qMin(limit, int(names.size())) : int(names.size());
+    paths.reserve(count);
+    for (int i = 0; i < count; ++i)
+        paths << history + QLatin1Char('/') + names.at(i);
+    return paths;
+}
+
 QString CrashReport::collect(const QString &folder) {
     QStringList reports;
+    const QString history = historyFolder(folder);
     const QStringList names = QDir(folder).entryList({QStringLiteral("*.txt")}, QDir::Files, QDir::Name | QDir::Reversed);
     for (const QString &name : names) {
         const QString path = folder + QLatin1Char('/') + name;
         QLockFile lock(path + QStringLiteral(".lock"));
         lock.setStaleLockTime(0);
         if (!lock.tryLock()) continue; // that one is still running
+        QString text;
         QFile file(path);
         if (file.open(QIODevice::ReadOnly)) {
-            const QString text = QString::fromUtf8(file.read(100000)).trimmed();
-            if (!text.isEmpty()) reports << text;
+            text = QString::fromUtf8(file.read(100000)).trimmed();
             file.close();
         }
-        file.remove();
+        if (!text.isEmpty()) {
+            reports << text;
+            if (QDir().mkpath(history)) {
+                const QString archived = history + QLatin1Char('/') + name;
+                QFile::remove(archived);
+                if (!QFile::rename(path, archived)) file.remove();
+            } else {
+                file.remove();
+            }
+        } else {
+            file.remove();
+        }
     }
+    const QStringList archivedNames = QDir(history).entryList({QStringLiteral("*.txt")}, QDir::Files, QDir::Name | QDir::Reversed);
+    for (int i = kMaxArchivedReports; i < archivedNames.size(); ++i)
+        QFile::remove(history + QLatin1Char('/') + archivedNames.at(i));
     return reports.join(QStringLiteral("\n\n"));
 }
 
@@ -211,12 +368,16 @@ void CrashReport::offer(const QString &folder, QWidget *parent) {
                                 QMessageBox::NoButton, parent);
     box->setAttribute(Qt::WA_DeleteOnClose);
     box->setInformativeText(QStringLiteral("Report it on GitHub? The page opens in your browser with the details below. "
-                                           "Nothing is sent unless you submit it there, and issues are public."));
+                                           "Nothing is sent unless you submit it there, and issues are public. "
+                                           "A local copy is kept in the reports history folder."));
     box->setDetailedText(report);
     QPushButton *send = box->addButton(QStringLiteral("Report on GitHub…"), QMessageBox::AcceptRole);
+    QPushButton *openLogs = box->addButton(QStringLiteral("Open Logs Folder"), QMessageBox::ActionRole);
     box->addButton(QStringLiteral("Don't report"), QMessageBox::RejectRole);
-    QObject::connect(box, &QMessageBox::finished, box, [box, send, report] {
+    const QString history = historyFolder(folder);
+    QObject::connect(box, &QMessageBox::finished, box, [box, send, openLogs, report, history] {
         if (box->clickedButton() == send) QDesktopServices::openUrl(issueUrl(report));
+        else if (box->clickedButton() == openLogs) QDesktopServices::openUrl(QUrl::fromLocalFile(history));
     });
     box->open();
 }

@@ -29,6 +29,8 @@ public:
     int line() const { return m_line; }
 
     std::function<QString()> projectDirectory;
+    // Returns true if the host handled the file (e.g. image popup or external media app) instead of text preview.
+    std::function<bool(const QString &path)> openMedia;
 
 signals:
     void opened();  // there is something to show

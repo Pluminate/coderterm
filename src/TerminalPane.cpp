@@ -7,6 +7,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMenu>
+#include <QtConcurrent>
 #include <QTimer>
 #include <QVBoxLayout>
 #include "AskAiBar.h"
@@ -483,6 +484,11 @@ bool TerminalPane::openChat(QLocalSocket *socket) {
     // Queued: the dialog runs its own loop, and the chat may be gone before it returns.
     connect(m_chat, &ChatView::commitRequested, this, [this](const QString &folder) { openCommitDialog(folder); },
             Qt::QueuedConnection);
+    connect(m_chat, &ChatView::diffRequested, this, [](const QString &folder) {
+        (void)QtConcurrent::run([folder] {
+            (void)CoreBridge::openIn(QStringLiteral("pluminate-changes"), folder);
+        });
+    });
     connect(m_chat, &ChatView::closed, this, [this] {
         if (!m_chat) return;
         const bool focused = m_chat->isAncestorOf(QApplication::focusWidget());
@@ -527,9 +533,20 @@ void TerminalPane::toggleTask() {
 void TerminalPane::runBackgroundTask(const QString &cmd) {
     if (cmd.trimmed().isEmpty()) return;
 
-    if (m_bgProcess && m_bgProcess->state() != QProcess::NotRunning) {
-        m_bgProcess->terminate();
-        m_bgProcess->waitForFinished(500);
+    if (m_bgProcess) {
+        QProcess *old = m_bgProcess;
+        m_bgProcess = nullptr;
+        old->disconnect(this);
+        if (old->state() != QProcess::NotRunning) {
+            connect(old, &QProcess::finished, old, &QObject::deleteLater);
+            old->terminate();
+            QTimer::singleShot(1000, old, [old] {
+                if (old->state() != QProcess::NotRunning) old->kill();
+                else old->deleteLater();
+            });
+        } else {
+            old->deleteLater();
+        }
     }
 
     m_bgCommand = cmd.trimmed();
@@ -540,11 +557,7 @@ void TerminalPane::runBackgroundTask(const QString &cmd) {
     m_header->setTaskStatus(true, m_bgCommand);
     updateRunning();
 
-    if (!m_bgProcess) {
-        m_bgProcess = new QProcess(this);
-    } else {
-        m_bgProcess->disconnect();
-    }
+    m_bgProcess = new QProcess(this);
 
     QString cwd = currentDirectory();
     if (cwd.isEmpty()) cwd = QDir::currentPath();
@@ -623,9 +636,15 @@ void TerminalPane::stopBackgroundTask() {
 }
 
 void TerminalPane::openCommitDialog(const QString &folder) {
-    CommitDialog dlg(folder.isEmpty() ? currentDirectory() : folder, this);
-    dlg.exec();
-    if (m_header) m_header->updateStatus();
+    QPointer<PaneHeader> header = m_header;
+    auto *dlg = new CommitDialog(folder.isEmpty() ? currentDirectory() : folder, this, [header] {
+        if (header) header->updateStatus();
+    });
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dlg, &QDialog::finished, this, [header] {
+        if (header) header->updateStatus();
+    });
+    dlg->open();
 }
 
 void TerminalPane::mousePressEvent(QMouseEvent *e) {

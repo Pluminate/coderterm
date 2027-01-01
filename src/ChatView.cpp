@@ -461,7 +461,7 @@ private:
     static const QRegularExpression &named() {
         static const QRegularExpression re(QStringLiteral(
             "[\\w.~/…-]*[\\w-]\\.(c|h|cc|cpp|hpp|mm|m|kt|kts|java|swift|rs|go|py|rb|js|jsx|ts|tsx|json|yml|yaml|toml|xml|"
-            "gradle|cmake|sh|md|txt|html|css)\\b((?::|#L)\\d+(?::\\d+|[-\u2013]L?\\d+)?)?"));
+            "gradle|cmake|sh|md|txt|html|css|png|jpg|jpeg|gif|webp|bmp|svg)\\b((?::|#L)\\d+(?::\\d+|[-\u2013]L?\\d+)?)?"));
         return re;
     }
     // A type has two capitals or more with small letters between: InputFieldConfig, not Enter or README.
@@ -921,6 +921,11 @@ bool isImage(const QString &path) {
     return suffixes.contains(QFileInfo(path).suffix().toLower());
 }
 
+bool isMedia(const QString &path) {
+    static const QStringList suffixes{"mp4", "mov", "webm", "mkv", "avi", "m4v", "mp3", "wav", "m4a", "ogg", "flac", "aac", "pdf"};
+    return suffixes.contains(QFileInfo(path).suffix().toLower());
+}
+
 // A label that shortens what does not fit, and says all of it on hover.
 void elide(QLabel *label, const QString &text) {
     label->setToolTip(text);
@@ -1373,7 +1378,7 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     auto *newButton = new QPushButton(QStringLiteral("New chat"), m_sidebar);
     newButton->setObjectName(QStringLiteral("newChat"));
     newButton->setCursor(Qt::PointingHandCursor);
-    connect(newButton, &QPushButton::clicked, this, [this] { send({{"type", "new"}}); focusInput(); });
+    connect(newButton, &QPushButton::clicked, this, [this] { newSession(); focusInput(); });
     side->addWidget(newButton);
     m_search = new QLineEdit(m_sidebar);
     m_search->setObjectName(QStringLiteral("search"));
@@ -1398,6 +1403,7 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
         const QListWidgetItem *item = m_sessions->itemAt(at);
         if (!item || item->data(HeaderRole).toBool()) return;
         const QString id = item->data(Qt::UserRole).toString();
+        if (!id.isEmpty() && id == m_newSession) return; // not yet a session the host knows
         const bool open = item->data(OpenRole).toBool();
         QMenu menu(this);
         if (m_state.value("rename").toBool()) {
@@ -1426,7 +1432,9 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
             QTimer::singleShot(0, this, [this] { showSessions(); });
             return;
         }
-        send({{"type", "open"}, {"id", item->data(Qt::UserRole).toString()}});
+        const QString id = item->data(Qt::UserRole).toString();
+        if (!id.isEmpty() && id == m_newSession) return; // already the one shown
+        openSession(id);
         m_hold.start(); // the answer can move this row out of the history before the second click
         if (!m_rename) focusInput(); // the second release of a double-click must not end the edit
     });
@@ -1444,7 +1452,7 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_undoFor.setInterval(30000);
     connect(&m_undoFor, &QTimer::timeout, this, [this] { m_removed.clear(); m_undo->hide(); });
     connect(m_undo, &QPushButton::clicked, this, [this] {
-        send({{"type", "open"}, {"id", m_removed}}); // opening a removed session brings it back
+        openSession(m_removed); // opening a removed session brings it back
         m_removed.clear();
         m_undo->hide();
         focusInput();
@@ -1499,7 +1507,7 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     connect(m_sessionTabs, &QTabBar::tabBarClicked, this, [this](int index) {
         if (index < 0) return;
         const QString id = m_sessionTabs->tabData(index).toString();
-        if (!id.isEmpty()) send({{"type", "open"}, {"id", id}});
+        if (!id.isEmpty() && id != m_newSession) openSession(id);
         m_hold.start();
         if (!m_rename) focusInput();
     });
@@ -1508,6 +1516,7 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
         if (idx < 0 || idx >= m_tabRows.size()) return;
         const QJsonObject row = m_tabRows[idx].toObject();
         const QString id = row.value("id").toString();
+        if (!id.isEmpty() && id == m_newSession) return; // not yet a session the host knows
         const QString title = row.value("title").toString();
         QMenu menu(this);
         MenuStyle::apply(&menu, m_dark);
@@ -1533,7 +1542,7 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_newTabButton->setToolTip(QStringLiteral("New chat"));
     m_newTabButton->setCursor(Qt::PointingHandCursor);
     m_newTabButton->setFocusPolicy(Qt::NoFocus);
-    connect(m_newTabButton, &QToolButton::clicked, this, [this] { send({{"type", "new"}}); focusInput(); });
+    connect(m_newTabButton, &QToolButton::clicked, this, [this] { newSession(); focusInput(); });
     tabStrip->addWidget(m_newTabButton);
     m_historyButton = new QToolButton(m_sessionTabsBar);
     m_historyButton->setObjectName(QStringLiteral("historyButton"));
@@ -1610,6 +1619,8 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_branch->installEventFilter(this);
     m_changes = new QLabel(m_sidebar);
     m_changes->setObjectName(QStringLiteral("uncommitted"));
+    m_changes->setCursor(Qt::PointingHandCursor);
+    m_changes->installEventFilter(this);
     repoRow->addWidget(m_branch, 1);
     repoRow->addWidget(m_changes);
     side->addLayout(repoRow);
@@ -1980,12 +1991,22 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_spin.setInterval(60);
     connect(&m_spin, &QTimer::timeout, this, [this] { spin(); });
 
+    m_newWait.setSingleShot(true);
+    m_newWait.setInterval(8000);
+    connect(&m_newWait, &QTimer::timeout, this, [this] { giveUpNewSession(); });
+
     if (m_socket) {
         const auto read = [this] {
             while (m_socket && m_socket->canReadLine()) receive(QJsonDocument::fromJson(m_socket->readLine()).object());
         };
         connect(m_socket, &QLocalSocket::readyRead, this, read);
-        connect(m_socket, &QLocalSocket::disconnected, this, &ChatView::closed);
+        connect(m_socket, &QLocalSocket::disconnected, this, [this] {
+            m_newWait.stop();
+            m_newSession.clear();
+            m_newAcknowledged = false;
+            m_heldSends.clear();
+            emit closed();
+        });
     }
     setFocusProxy(m_input);
     restyle();
@@ -2143,14 +2164,29 @@ void ChatView::submit() {
     m_files.clear();
     m_pastes.clear();
     m_follow = true;
-    if (!m_running && m_pendingUsers.isEmpty() && !text.startsWith(QLatin1Char('/'))) {
-        flushDelta();
+    // Shown at once, even while a reply runs. Queued so that the host's echo (receive) is matched to it and not shown twice.
+    const bool connected = m_socket && m_socket->state() == QLocalSocket::ConnectedState;
+    if (!text.startsWith(QLatin1Char('/'))) {
+        flushDelta(); // what the agent says next goes below this
         m_live = nullptr;
         m_steps = nullptr;
         addUserBubble(text, images, dictated);
-        m_pendingUsers.append({text, images, dictated});
+        // Not queued when it cannot go: no echo will come for it, so it would only be a stale entry.
+        if (connected) m_pendingUsers.append({text, images, dictated});
     }
-    send(message);
+    if (!connected) { // send() drops it without a word, so say so in the chat
+        auto *note = new QLabel(QStringLiteral("Not sent: the chat is not connected to the agent."));
+        note->setObjectName(QStringLiteral("notSent"));
+        note->setTextFormat(Qt::PlainText);
+        note->setWordWrap(true);
+        note->setAlignment(Qt::AlignRight);
+        append(note);
+        m_talkTimer.start();
+    }
+    // Hold only while the host has not yet acknowledged the New chat request; once it switches to
+    // the blank new session (session == "") or names a session, sends go out immediately.
+    if (connected && !m_newSession.isEmpty() && !m_newAcknowledged) m_heldSends << message;
+    else send(message);
 }
 
 void ChatView::setShellMode(bool on) {
@@ -2377,9 +2413,12 @@ void ChatView::receive(const QJsonObject &message) {
             QStringList pictures;
             const QString shown = asTyped(item.value("body").toString(), &pictures);
             remember(shown);
-            if (!m_pendingUsers.isEmpty() && m_pendingUsers.first().text == shown && m_pendingUsers.first().pictures == pictures) {
-                m_pendingUsers.removeFirst();
-                return;
+            // Already shown when it was sent, so its echo is dropped. Any queued entry will do, not only the first.
+            for (qsizetype i = 0; i < m_pendingUsers.size(); ++i) {
+                if (m_pendingUsers[i].text == shown && m_pendingUsers[i].pictures == pictures) {
+                    m_pendingUsers.removeAt(i);
+                    return;
+                }
             }
         } else if ((kind == QLatin1String("assistant") || kind == QLatin1String("error")) && !item.value("aside").toBool()) {
             m_pendingUsers.clear();
@@ -2435,6 +2474,52 @@ void ChatView::receive(const QJsonObject &message) {
     }
 }
 
+// New chat: the row and tab appear and are selected at once. The host names the real session when its state comes.
+void ChatView::newSession() {
+    const bool connected = m_socket && m_socket->state() == QLocalSocket::ConnectedState;
+    if (!connected) { // nothing would name it, so no placeholder; send() drops the request as before
+        send({{"type", "new"}});
+        return;
+    }
+    if (!m_newSession.isEmpty()) return; // one at a time: a second press waits for the first
+    m_newSession = QStringLiteral("pending-%1").arg(QDateTime::currentMSecsSinceEpoch());
+    m_sessionBeforeNew = m_state.value("session").toString();
+    m_newAcknowledged = m_sessionBeforeNew.isEmpty();
+    clearTranscript(); // what is shown is the old session's, not the new one's
+    m_follow = true;
+    m_titleText = QStringLiteral("New chat");
+    elide(m_title, m_titleText);
+    send({{"type", "new"}});
+    if (!m_newAcknowledged) m_newWait.start();
+    showSessions();
+}
+
+void ChatView::openSession(const QString &id) {
+    if (id.isEmpty() || id == m_newSession) return;
+    m_newSession.clear();
+    m_newAcknowledged = false;
+    m_heldSends.clear();
+    m_newWait.stop();
+    send({{"type", "open"}, {"id", id}});
+}
+
+// askagents did not name the new chat in time (it may be an older one, or it refused): the placeholder goes,
+// and what was typed meanwhile goes to the chat that is current.
+void ChatView::giveUpNewSession() {
+    if (m_newSession.isEmpty()) return;
+    m_newSession.clear();
+    m_newAcknowledged = false;
+    auto *note = new QLabel(QStringLiteral("askagents did not start a new chat. Messages go to the current one."));
+    note->setObjectName(QStringLiteral("newChatFailed"));
+    note->setTextFormat(Qt::PlainText);
+    note->setWordWrap(true);
+    note->setAlignment(Qt::AlignRight);
+    append(note);
+    showSessions();
+    const QList<QJsonObject> held = std::exchange(m_heldSends, {});
+    for (const QJsonObject &message : held) send(message);
+}
+
 // The open sessions, then the closed ones under a History heading. A search looks through both.
 void ChatView::showSessions() {
     const QStringList words = m_search->text().split(QLatin1Char(' '), Qt::SkipEmptyParts);
@@ -2464,6 +2549,12 @@ void ChatView::showSessions() {
         if (!std::all_of(words.begin(), words.end(), [&title](const QString &w) { return title.contains(w, Qt::CaseInsensitive); }))
             continue;
         (isOpen ? open : history).append(entry);
+    }
+    if (!m_newSession.isEmpty()) { // the chat just asked for, after the open ones
+        const QJsonObject pending{{"id", m_newSession}, {"title", QStringLiteral("New chat")}, {"tip", QStringLiteral("New chat")},
+            {"running", false}, {"open", true}, {"cross", false}, {"mark", QString()}};
+        open.append(pending);
+        allOpen.append(pending);
     }
     m_undo->setVisible(gone);
     QJsonArray rows = open;
@@ -2502,7 +2593,7 @@ void ChatView::showSessions() {
         }
     }
     // A click moves the highlight whether or not anything comes of it, so it is put back every time.
-    const QString current = m_state.value("session").toString();
+    const QString current = m_newSession.isEmpty() ? m_state.value("session").toString() : m_newSession;
     QListWidgetItem *shown = nullptr;
     for (int i = 0; i < m_sessions->count() && !current.isEmpty(); ++i)
         if (m_sessions->item(i)->data(Qt::UserRole).toString() == current) shown = m_sessions->item(i);
@@ -2574,6 +2665,7 @@ void ChatView::showSessions() {
 void ChatView::renameRow(const QListWidgetItem *item) {
     if (!item || item->data(HeaderRole).toBool()) return;
     const QString id = item->data(Qt::UserRole).toString();
+    if (!id.isEmpty() && id == m_newSession) return;
     for (const QJsonValue &v : std::as_const(m_rows)) {
         const QJsonObject row = v.toObject();
         if (row.value("id").toString() == id)
@@ -2584,6 +2676,7 @@ void ChatView::renameRow(const QListWidgetItem *item) {
 void ChatView::renameTab(int index) {
     if (!m_sessionTabs || index < 0 || index >= m_tabRows.size()) return;
     const QJsonObject row = m_tabRows[index].toObject();
+    if (!row.value("id").toString().isEmpty() && row.value("id").toString() == m_newSession) return;
     QRect at = m_sessionTabs->tabRect(index);
     at.setWidth(qMin(m_sessionTabs->width() - at.x(), qMax(at.width(), 120)));
     renameSession(row.value("id").toString(), row.value("title").toString(), m_sessionTabs, at);
@@ -2598,7 +2691,7 @@ void ChatView::showHistoryMenu() {
     if (!m_removed.isEmpty() && m_undo && !m_undo->isHidden()) {
         QAction *undoAct = menu->addAction(QStringLiteral("Undo remove"));
         connect(undoAct, &QAction::triggered, this, [this] {
-            send({{"type", "open"}, {"id", m_removed}});
+            openSession(m_removed);
             m_removed.clear();
             m_undo->hide();
             focusInput();
@@ -2623,7 +2716,7 @@ void ChatView::showHistoryMenu() {
                 action->setIcon(MenuStyle::makeIcon(waiting ? kHand : kDot, m_dark, waiting ? "#f59e0b" : "#22c55e"));
             }
             connect(action, &QAction::triggered, this, [this, id] {
-                send({{"type", "open"}, {"id", id}});
+                openSession(id);
                 focusInput();
             });
         }
@@ -2704,7 +2797,25 @@ void ChatView::showState(const QJsonObject &state) {
     m_project->setProperty("full", project);
     elide(m_project, project);
 
+    // askagents acknowledges New by switching to an unnamed blank session (session == ""), and only
+    // assigns a real session id once the first message is sent; other hosts may name it immediately.
+    if (!m_newSession.isEmpty()) {
+        const QString session = state.value("session").toString();
+        if (session.isEmpty()) {
+            m_newAcknowledged = true;
+            m_newWait.stop();
+        } else if (m_newAcknowledged || session != m_sessionBeforeNew) {
+            m_newSession.clear();
+            m_newAcknowledged = false;
+            m_newWait.stop();
+        }
+    }
+
     showSessions();
+    if ((m_newSession.isEmpty() || m_newAcknowledged) && !m_heldSends.isEmpty()) {
+        const QList<QJsonObject> held = std::exchange(m_heldSends, {});
+        for (const QJsonObject &message : held) send(message);
+    }
 
     const auto fill = [](ComboBox *box, const QList<std::pair<QString, QString>> &choices, const QString &chosen) {
         if (box->view()->isVisible()) return; // not from under the user's pointer
@@ -3404,14 +3515,17 @@ void ChatView::attach(const QStringList &files) {
 }
 
 // The whole picture, over the window; a click or Esc puts it away.
-void ChatView::previewImage(const QString &path) {
+bool ChatView::previewImage(const QString &path) {
     QImageReader reader(path);
     reader.setAutoTransform(true);
     const QSize size = reader.size();
     const QSize room = window()->size() * 0.85;
-    if (size.width() > room.width() || size.height() > room.height()) reader.setScaledSize(size.scaled(room, Qt::KeepAspectRatio));
-    const QImage image = reader.read();
-    if (image.isNull()) return;
+    if (size.isValid() && (size.width() > room.width() || size.height() > room.height()))
+        reader.setScaledSize(size.scaled(room, Qt::KeepAspectRatio));
+    QImage image = reader.read();
+    if (image.isNull()) return false;
+    if (image.width() > room.width() || image.height() > room.height())
+        image = image.scaled(room, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     auto *view = new QDialog(this);
     view->setAttribute(Qt::WA_DeleteOnClose);
     view->setObjectName(QStringLiteral("imagePreview"));
@@ -3429,6 +3543,7 @@ void ChatView::previewImage(const QString &path) {
     connect(picture, &QPushButton::clicked, view, &QDialog::close);
     layout->addWidget(picture);
     view->open();
+    return true;
 }
 
 void ChatView::showCommands() {
@@ -3697,6 +3812,12 @@ void ChatView::writePullRequest() {
 
 bool ChatView::eventFilter(QObject *obj, QEvent *e) {
     if (obj == m_branch && e->type() == QEvent::Resize && !m_branchName.isEmpty()) elide(m_branch, m_branchName);
+    if (obj == m_changes && e->type() == QEvent::MouseButtonRelease
+        && static_cast<QMouseEvent *>(e)->button() == Qt::LeftButton) {
+        const QString folder = m_state.value("git").toObject().value("folder").toString();
+        if (!folder.isEmpty()) emit diffRequested(folder);
+        return true;
+    }
     if (obj == m_header && e->type() == QEvent::Resize) placePullRequest();
     if (m_pr && obj == m_pr && e->type() == QEvent::Resize) writePullRequest();
     if (obj == m_sessions->viewport()
@@ -3817,6 +3938,14 @@ FilePreview *ChatView::preview() {
         if (!m_directory.isEmpty()) return m_directory;
         const QString dir = m_state.value("directory").toString();
         return !dir.isEmpty() ? dir : m_state.value("project").toString();
+    };
+    m_preview->openMedia = [this](const QString &path) {
+        if (!QImageReader::imageFormat(path).isEmpty()) return previewImage(path);
+        if (isMedia(path)) {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+            return true;
+        }
+        return false;
     };
     m_preview->hide();
     connect(m_preview, &FilePreview::opened, this, [this] {

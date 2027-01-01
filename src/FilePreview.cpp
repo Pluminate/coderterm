@@ -21,6 +21,7 @@
 #include <QTextBlock>
 #include <QTimer>
 #include <QToolButton>
+#include <QUrl>
 #include <QVBoxLayout>
 
 namespace {
@@ -405,6 +406,7 @@ void FilePreview::load(const QString &path, int line, int column) {
 
 void FilePreview::openFile(const QString &path, int line, int column) {
     ++m_request;
+    if (openMedia && QFileInfo(path).isFile() && openMedia(QFileInfo(path).absoluteFilePath())) return;
     m_name.clear();
     m_hits->hide();
     load(path, line, column);
@@ -414,6 +416,23 @@ void FilePreview::openReference(const QString &reference, const QStringList &dir
     // "file.kt:37-39" opens at the first of those lines.
     static const QRegularExpression lastLine(QStringLiteral("(?<=\\d)[-\u2013]L?\\d+$"));
     const QString at = QString(reference).remove(lastLine);
+    if (at.startsWith(QLatin1String("file://"))) {
+        const QUrl url(at);
+        if (url.isLocalFile()) {
+            const QString local = url.toLocalFile();
+            if (QFileInfo(local).isFile()) {
+                int line = 0, column = 1;
+                if (url.hasFragment()) {
+                    static const QRegularExpression fragRe(QStringLiteral("^L(\\d+)(?:C(\\d+))?(?:-L?\\d+)?$"));
+                    if (const auto fm = fragRe.match(url.fragment()); fm.hasMatch()) {
+                        line = fm.captured(1).toInt();
+                        if (!fm.captured(2).isEmpty()) column = fm.captured(2).toInt();
+                    }
+                }
+                return openFile(local, line, column);
+            }
+        }
+    }
     if (const FileLink link = findFileLink(at, 0, dirs); link.isValid()) return openFile(link.filePath, link.line, link.column);
     // Not where it says: a bare name, or a path cut short. Look for it in the project.
     static const QRegularExpression tail(QStringLiteral("^(?:\\./|…/|\\.\\.\\./)?(.*?)(?:(?::|#L)(\\d+).*)?$"));
