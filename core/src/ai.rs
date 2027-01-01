@@ -110,10 +110,29 @@ fn call_gemini(token: &str, system_inst: &str, user_prompt: &str) -> Result<Stri
     Err(last_err)
 }
 
+// At most `max` bytes of `s`, never cutting a character in half.
+fn capped(s: &str, max: usize) -> &str {
+    let mut end = max.min(s.len());
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
 fn find_askagents() -> Option<PathBuf> {
+    let name = format!("askagents{}", std::env::consts::EXE_SUFFIX);
     if let Ok(path_var) = std::env::var("PATH") {
         for dir in std::env::split_paths(&path_var) {
-            let cand = dir.join("askagents");
+            let cand = dir.join(&name);
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    // Where install.ps1 puts it on Windows.
+    if cfg!(windows) {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let cand = PathBuf::from(local).join("Programs").join("askagents").join(&name);
             if cand.is_file() {
                 return Some(cand);
             }
@@ -173,8 +192,7 @@ pub fn generate_commit_message(token: &str, cwd: &Path, files: &[String]) -> Res
                 .filter(|l| !l.starts_with("@@") && !l.starts_with("index ") && !l.starts_with("---") && !l.starts_with("+++") && !l.starts_with("diff --git"))
                 .collect::<Vec<_>>()
                 .join("\n");
-            let capped = if clean.len() > 1500 { &clean[..1500] } else { &clean };
-            diff_context.push_str(&format!("## {}\n{}\n\n", f, capped));
+            diff_context.push_str(&format!("## {}\n{}\n\n", f, capped(&clean, 1500)));
         }
     }
 
@@ -221,6 +239,14 @@ pub extern "C" fn tp_generate_commit_message(token: *const c_char, cwd: *const c
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn capped_keeps_whole_characters() {
+        assert_eq!(capped("abc", 10), "abc");
+        assert_eq!(capped("abc", 2), "ab");
+        // "é" is two bytes: a cut in the middle of it drops it whole.
+        assert_eq!(capped("aé", 2), "a");
+    }
+
     use super::*;
 
     #[test]
