@@ -127,67 +127,172 @@ private slots:
         QCOMPARE(bar->value(), stopped);
     }
 
-    void aLongPasteCanBeCompactedAndPutBack() {
-        ChatView chat(nullptr, true);
+    // A connected chat with the compactor offered, and a long paste in its box.
+    static QJsonObject compactState() {
+        return {{"type", "state"}, {"compactModels", QJsonArray{QJsonObject{{"id", ""}, {"label", "Default cheap model"}}}}};
+    }
+    static QString longPaste() {
+        QStringList lines;
+        for (int i = 0; i < 40; ++i) lines << QStringLiteral("at frame %1").arg(i);
+        return lines.join(QLatin1Char('\n'));
+    }
+
+    void aLongPasteCompactsOnSendAndSendsWhatIsKept() {
+        QLocalServer server;
+        QLocalSocket program;
+        QLocalSocket *chatEnd = nullptr;
+        connectPair(server, program, chatEnd);
+        ChatView chat(chatEnd, true);
         chat.resize(900, 600);
         chat.show();
-        QSignalSpy sent(&chat, &ChatView::sent);
-        chat.receive({{"type", "state"}, {"compactModels", QJsonArray{QJsonObject{{"id", ""}, {"label", "Default cheap model"}},
-                                                                   QJsonObject{{"id", "agy:flash"}, {"label", "agy flash"}}}}});
+        chat.receive(compactState());
         auto *box = chat.findChild<QCheckBox *>(QStringLiteral("compactPaste"));
-        auto *model = chat.findChild<QComboBox *>(QStringLiteral("compactModel"));
-        QPlainTextEdit *input = nullptr;
-        for (auto *one : chat.findChildren<QPlainTextEdit *>())
-            if (!one->isReadOnly()) input = one;
-        QVERIFY(box && model && input);
-        QVERIFY(!box->isVisible());
-        QStringList trace;
-        for (int i = 0; i < 40; ++i) trace << QStringLiteral("at frame %1").arg(i);
-        input->setPlainText(QStringLiteral("why? "));
-        input->moveCursor(QTextCursor::End);
-        QApplication::clipboard()->setText(trace.join(QLatin1Char('\n')));
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        QVERIFY(box && input);
+        const QString body = longPaste();
+        QApplication::clipboard()->setText(body);
         input->paste();
         QVERIFY(box->isVisible() && !box->isChecked());
-        QCOMPARE(sent.count(), 0); // nothing leaves until it is ticked
+        QVERIFY(written(program).isEmpty()); // nothing is asked for until it is sent
 
-        model->setCurrentIndex(1);
-        box->click();
-        const QJsonObject asked = sent.takeLast().at(0).value<QJsonObject>();
-        QCOMPARE(asked.value("type").toString(), QStringLiteral("compact"));
-        QCOMPARE(asked.value("model").toString(), QStringLiteral("agy:flash"));
-        QCOMPARE(asked.value("text").toString(), trace.join(QLatin1Char('\n')));
-        QTest::keyClick(input, Qt::Key_Return); // held until the answer
-        QCOMPARE(sent.count(), 0);
-        chat.receive({{"type", "compacted"}, {"id", asked.value("id")}, {"text", "at frame 0"}});
-        QCOMPARE(input->toPlainText().trimmed(), QStringLiteral("why? at frame 0"));
-        box->click();
-        QCOMPARE(input->toPlainText().trimmed(), QStringLiteral("why? [Pasted text #1 +39 lines]"));
+        box->click(); // ticked: still nothing leaves until send
+        QVERIFY(written(program).isEmpty());
+        QTest::keyClick(input, Qt::Key_Return);
+        const auto asked = written(program);
+        QCOMPARE(asked.size(), 1);
+        QCOMPARE(asked.first().value("type").toString(), QStringLiteral("compact"));
+        QCOMPARE(asked.first().value("text").toString(), body);
+        QVERIFY(input->isReadOnly()); // held while the compactor works
 
-        box->click(); // a model that fails leaves the paste as it was
-        const QJsonObject again = sent.takeLast().at(0).value<QJsonObject>();
-        chat.receive({{"type", "compacted"}, {"id", again.value("id")}, {"text", ""}, {"error", "No answer."}});
-        QVERIFY(!box->isChecked());
-        QCOMPARE(box->text(), QStringLiteral("No answer."));
-        input->clear();
-        QVERIFY(!box->isVisible());
+        chat.receive({{"type", "compacted"}, {"id", asked.first().value("id")}, {"text", "at frame 0"}});
+        const auto sent = written(program);
+        QCOMPARE(sendsIn(sent), 1);
+        QCOMPARE(sent.last().value("text").toString(), QStringLiteral("at frame 0"));
+        QVERIFY(!input->isReadOnly());
+        QVERIFY(input->toPlainText().isEmpty());
+        QCOMPARE(chat.findChildren<QTextBrowser *>(QStringLiteral("user")).size(), 1); // one bubble, not two
+    }
 
-        // Default, once picked, is not undone by the model used last time.
-        const QJsonObject state{{"type", "state"}, {"compactModel", "agy:flash"},
-                                {"compactModels", QJsonArray{QJsonObject{{"id", ""}, {"label", "Default cheap model"}},
-                                                             QJsonObject{{"id", "agy:flash"}, {"label", "agy flash"}}}}};
-        chat.receive(state);
-        model->setCurrentIndex(0);
-        emit model->activated(0);
-        chat.receive(state);
-        QCOMPARE(model->currentIndex(), 0);
-
-        // Line breaks and spaces the box rewrites: the paste is still found in it.
-        QApplication::clipboard()->setText(trace.join(QLatin1Char('\r')) + QChar(QChar::Nbsp) + QStringLiteral("end"));
+    void aFailedCompactionSendsTheWholePasteWithANote() {
+        QLocalServer server;
+        QLocalSocket program;
+        QLocalSocket *chatEnd = nullptr;
+        connectPair(server, program, chatEnd);
+        ChatView chat(chatEnd, true);
+        chat.resize(900, 600);
+        chat.show();
+        chat.receive(compactState());
+        auto *box = chat.findChild<QCheckBox *>(QStringLiteral("compactPaste"));
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        QVERIFY(box && input);
+        const QString body = longPaste();
+        QApplication::clipboard()->setText(body);
         input->paste();
         box->click();
-        const QJsonObject odd = sent.takeLast().at(0).value<QJsonObject>();
-        chat.receive({{"type", "compacted"}, {"id", odd.value("id")}, {"text", "short"}});
-        QCOMPARE(input->toPlainText().trimmed(), QStringLiteral("short"));
+        QTest::keyClick(input, Qt::Key_Return);
+        const auto asked = written(program);
+        QCOMPARE(asked.size(), 1);
+
+        chat.receive({{"type", "compacted"}, {"id", asked.first().value("id")}, {"text", ""}, {"error", "No answer."}});
+        const auto sent = written(program);
+        QCOMPARE(sendsIn(sent), 1);
+        QCOMPARE(sent.last().value("text").toString(), body); // as it was
+        QVERIFY(chat.findChild<QLabel *>(QStringLiteral("compactFailed")));
+    }
+
+    void cancellingACompactionSendsNothingKeepsTheBoxAndIgnoresALateAnswer() {
+        QLocalServer server;
+        QLocalSocket program;
+        QLocalSocket *chatEnd = nullptr;
+        connectPair(server, program, chatEnd);
+        ChatView chat(chatEnd, true);
+        chat.resize(900, 600);
+        chat.show();
+        chat.receive(compactState());
+        auto *box = chat.findChild<QCheckBox *>(QStringLiteral("compactPaste"));
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        auto *cancel = chat.findChild<QPushButton *>(QStringLiteral("cancelCompact"));
+        QVERIFY(box && input && cancel);
+        QApplication::clipboard()->setText(longPaste());
+        input->paste();
+        box->click();
+        QTest::keyClick(input, Qt::Key_Return);
+        const auto asked = written(program);
+        QCOMPARE(asked.size(), 1);
+        QVERIFY(cancel->isVisible());
+
+        cancel->click();
+        QVERIFY(!input->isReadOnly());
+        QVERIFY(input->toPlainText().contains(QStringLiteral("[Pasted text #1")));
+        QCOMPARE(sendsIn(written(program)), 0);
+
+        chat.receive({{"type", "compacted"}, {"id", asked.first().value("id")}, {"text", "late"}});
+        QVERIFY(written(program).isEmpty());
+        QVERIFY(input->toPlainText().contains(QStringLiteral("[Pasted text #1")));
+
+        // The paste is asked about again on the next send, since the last one did not finish.
+        QTest::keyClick(input, Qt::Key_Return);
+        const auto again = written(program);
+        QCOMPARE(again.size(), 1);
+        QCOMPARE(again.first().value("type").toString(), QStringLiteral("compact"));
+    }
+
+    void switchingSessionDuringACompactionSendsNothingAndTheTagStillExpands() {
+        QLocalServer server;
+        QLocalSocket program;
+        QLocalSocket *chatEnd = nullptr;
+        connectPair(server, program, chatEnd);
+        ChatView chat(chatEnd, true);
+        chat.resize(1200, 700);
+        chat.show();
+        const QJsonArray sessions{QJsonObject{{"id", "a"}, {"title", "first"}, {"open", true}},
+                                  QJsonObject{{"id", "b"}, {"title", "second"}, {"open", true}}};
+        chat.receive(compactState());
+        chat.receive({{"type", "state"}, {"session", "a"}, {"title", "first"}, {"sessions", sessions}});
+        auto *box = chat.findChild<QCheckBox *>(QStringLiteral("compactPaste"));
+        auto *list = chat.findChild<QListWidget *>(QStringLiteral("sessions"));
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        QVERIFY(box && list && input);
+        const QString body = longPaste();
+        QApplication::clipboard()->setText(body);
+        input->paste();
+        box->click();
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(written(program).size(), 1); // the compaction is asked for
+
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, list->visualItemRect(list->item(1)).center());
+        QVERIFY(!input->isReadOnly());
+        QCOMPARE(sendsIn(written(program)), 0);
+        chat.receive({{"type", "state"}, {"session", "b"}, {"title", "second"}, {"sessions", sessions}});
+        chat.receive({{"type", "state"}, {"session", "a"}, {"title", "first"}, {"sessions", sessions}});
+        QVERIFY(input->toPlainText().contains(QStringLiteral("[Pasted text #1"))); // back in a, with its paste
+
+        box->click(); // untick: the whole paste goes
+        QTest::keyClick(input, Qt::Key_Return);
+        const auto sent = written(program);
+        QCOMPARE(sendsIn(sent), 1);
+        QCOMPARE(sent.last().value("text").toString(), body);
+    }
+
+    void textTypedInANewChatSurvivesTheHostNamingIt() {
+        QLocalServer server;
+        QLocalSocket program;
+        QLocalSocket *chatEnd = nullptr;
+        connectPair(server, program, chatEnd);
+        ChatView chat(chatEnd, true);
+        chat.resize(1200, 700);
+        chat.show();
+        const QJsonArray sessions{QJsonObject{{"id", "a"}, {"title", "first"}, {"open", true}}};
+        chat.receive({{"type", "state"}, {"session", "a"}, {"title", "first"}, {"sessions", sessions}});
+        auto *newChat = chat.findChild<QPushButton *>(QStringLiteral("newChat"));
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        QVERIFY(newChat && input);
+        newChat->click();
+        input->setPlainText(QStringLiteral("hello new"));
+        const QJsonArray named{QJsonObject{{"id", "a"}, {"title", "first"}, {"open", true}},
+                               QJsonObject{{"id", "b"}, {"title", "hello new"}, {"open", true}}};
+        chat.receive({{"type", "state"}, {"session", "b"}, {"title", "hello new"}, {"sessions", named}});
+        QCOMPARE(input->toPlainText(), QStringLiteral("hello new"));
     }
 
     void aLongPasteCollapsesIntoATagAndExpandsOnSend() {
@@ -2067,6 +2172,185 @@ private slots:
         QTRY_COMPARE(list->count(), 2);
         for (int i = 0; i < list->count(); ++i)
             QVERIFY(!list->item(i)->data(Qt::UserRole).toString().startsWith(QStringLiteral("pending-")));
+    }
+
+    void draftStaysWithItsSession() {
+        QLocalServer server;
+        QLocalSocket program;
+        QLocalSocket *chatEnd = nullptr;
+        connectPair(server, program, chatEnd);
+        ChatView chat(chatEnd, true);
+        chat.resize(1200, 700);
+        chat.show();
+        const QJsonArray sessions{QJsonObject{{"id", "a"}, {"title", "first"}, {"open", true}},
+                                  QJsonObject{{"id", "b"}, {"title", "second"}, {"open", true}}};
+        chat.receive({{"type", "state"}, {"session", "a"}, {"title", "first"}, {"sessions", sessions}});
+        auto *list = chat.findChild<QListWidget *>(QStringLiteral("sessions"));
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        QVERIFY(list && input);
+
+        // Typed in a, then a click opens b: the box must not show a's text in b.
+        input->setPlainText(QStringLiteral("draft for a"));
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, list->visualItemRect(list->item(1)).center());
+        QCOMPARE(input->toPlainText(), QString());
+
+        // b's own draft, then back to a: a's text comes back, and b's is kept for b.
+        input->setPlainText(QStringLiteral("draft for b"));
+        chat.receive({{"type", "state"}, {"session", "a"}, {"title", "first"}, {"sessions", sessions}});
+        QCOMPARE(input->toPlainText(), QStringLiteral("draft for a"));
+        chat.receive({{"type", "state"}, {"session", "b"}, {"title", "second"}, {"sessions", sessions}});
+        QCOMPARE(input->toPlainText(), QStringLiteral("draft for b"));
+    }
+
+    void copyingAPasteCopiesItsText() {
+        QLocalSocket socket; // never connected: only the box matters here
+        ChatView chat(&socket, true);
+        chat.resize(1200, 700);
+        chat.show();
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        QVERIFY(input);
+
+        const QString body = QStringLiteral("line of pasted text\n").repeated(60); // long enough to be collapsed into a tag
+        QApplication::clipboard()->setText(body);
+        input->paste();
+        QVERIFY(input->toPlainText().contains(QStringLiteral("[Pasted text #1")));
+
+        input->selectAll();
+        input->copy();
+        QCOMPARE(QApplication::clipboard()->text(), body);
+    }
+
+    void typedInABlankChatStaysWithIt() {
+        QLocalServer server;
+        QLocalSocket program;
+        QLocalSocket *chatEnd = nullptr;
+        connectPair(server, program, chatEnd);
+        ChatView chat(chatEnd, true);
+        chat.resize(1200, 700);
+        chat.show();
+        const QJsonArray sessions{QJsonObject{{"id", "a"}, {"title", "first"}, {"open", true}}};
+        chat.receive({{"type", "state"}, {"session", ""}, {"title", "New session"}, {"sessions", sessions}});
+        auto *list = chat.findChild<QListWidget *>(QStringLiteral("sessions"));
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        auto *newChat = chat.findChild<QPushButton *>(QStringLiteral("newChat"));
+        QVERIFY(list && input && newChat);
+
+        input->setPlainText(QStringLiteral("typed in blank"));
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, list->visualItemRect(list->item(0)).center());
+        QCOMPARE(input->toPlainText(), QString()); // a's box is a's, not the blank chat's
+        chat.receive({{"type", "state"}, {"session", "a"}, {"title", "first"}, {"sessions", sessions}});
+        QCOMPARE(input->toPlainText(), QString());
+
+        // New from a: the text typed in the blank chat is the new chat's.
+        newChat->click();
+        QCOMPARE(input->toPlainText(), QStringLiteral("typed in blank"));
+    }
+
+    void cancellingAfterTheFirstOfTwoPastesSendsBothInFull() {
+        QLocalServer server;
+        QLocalSocket program;
+        QLocalSocket *chatEnd = nullptr;
+        connectPair(server, program, chatEnd);
+        ChatView chat(chatEnd, true);
+        chat.resize(900, 600);
+        chat.show();
+        chat.receive(compactState());
+        auto *box = chat.findChild<QCheckBox *>(QStringLiteral("compactPaste"));
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        auto *cancel = chat.findChild<QPushButton *>(QStringLiteral("cancelCompact"));
+        QVERIFY(box && input && cancel);
+        const QString first = longPaste();
+        const QString second = QStringLiteral("second paste line\n").repeated(40);
+        QApplication::clipboard()->setText(first);
+        input->paste();
+        QApplication::clipboard()->setText(second);
+        input->paste();
+        box->click();
+        QTest::keyClick(input, Qt::Key_Return);
+        const auto asked = written(program);
+        QCOMPARE(asked.size(), 1);
+        QCOMPARE(asked.first().value("text").toString(), first);
+        chat.receive({{"type", "compacted"}, {"id", asked.first().value("id")}, {"text", "kept one"}});
+        const auto second_ask = written(program);
+        QCOMPARE(second_ask.size(), 1);
+        QCOMPARE(second_ask.first().value("text").toString(), second);
+
+        cancel->click();
+        QCOMPARE(sendsIn(written(program)), 0);
+        box->click(); // untick: everything goes
+        QTest::keyClick(input, Qt::Key_Return);
+        const auto sent = written(program);
+        QCOMPARE(sendsIn(sent), 1);
+        QCOMPARE(sent.last().value("text").toString(), first + QStringLiteral(" ") + second);
+    }
+
+    void changingTheBoxDuringACompactionCancelsIt() {
+        QLocalServer server;
+        QLocalSocket program;
+        QLocalSocket *chatEnd = nullptr;
+        connectPair(server, program, chatEnd);
+        ChatView chat(chatEnd, true);
+        chat.resize(900, 600);
+        chat.show();
+        chat.receive(compactState());
+        auto *box = chat.findChild<QCheckBox *>(QStringLiteral("compactPaste"));
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        QVERIFY(box && input);
+        QApplication::clipboard()->setText(longPaste());
+        input->paste();
+        box->click();
+        QTest::keyClick(input, Qt::Key_Return);
+        const auto asked = written(program);
+        QCOMPARE(asked.size(), 1);
+
+        input->setPlainText(QStringLiteral("something else")); // changed in a way the user did not type
+        QVERIFY(!input->isReadOnly());
+        chat.receive({{"type", "compacted"}, {"id", asked.first().value("id")}, {"text", "kept"}});
+        QCOMPARE(sendsIn(written(program)), 0);
+        QCOMPARE(input->toPlainText(), QStringLiteral("something else"));
+    }
+
+    void chatNamedFromTheBlankOneKeepsWhatWasTyped() {
+        QLocalServer server;
+        QLocalSocket program;
+        QLocalSocket *chatEnd = nullptr;
+        connectPair(server, program, chatEnd);
+        ChatView chat(chatEnd, true);
+        chat.resize(1200, 700);
+        chat.show();
+        chat.receive({{"type", "state"}, {"session", ""}, {"title", "New session"}, {"sessions", QJsonArray{}}});
+        auto *input = chat.findChild<QPlainTextEdit *>();
+        QVERIFY(input);
+        input->setPlainText(QStringLiteral("still typing"));
+        const QJsonArray named{QJsonObject{{"id", "b"}, {"title", "hello"}, {"open", true}}};
+        chat.receive({{"type", "state"}, {"session", "b"}, {"title", "hello"}, {"sessions", named}});
+        QCOMPARE(input->toPlainText(), QStringLiteral("still typing"));
+    }
+
+    void scrollToBottomAppearsAboveTheEndAndGoesThere() {
+        QLocalSocket socket;
+        ChatView chat(&socket, true);
+        chat.resize(900, 500);
+        chat.show();
+        for (int i = 0; i < 40; ++i)
+            chat.receive({{"type", "item"}, {"item", QJsonObject{{"kind", "assistant"}, {"body", QStringLiteral("Reply %1").arg(i)}}}});
+        QScrollArea *area = nullptr; // the conversation, once it is laid out
+        QTRY_VERIFY([&] {
+            for (QScrollArea *one : chat.findChildren<QScrollArea *>())
+                if (one->verticalScrollBar()->maximum() > 0) area = one;
+            return area != nullptr;
+        }());
+        auto *button = chat.findChild<QToolButton *>(QStringLiteral("scrollToBottom"));
+        QVERIFY(button);
+        QScrollBar *bar = area->verticalScrollBar();
+        QTRY_COMPARE(bar->value(), bar->maximum()); // at the end to begin with
+        QVERIFY(!button->isVisible());
+
+        bar->setValue(0);
+        QTRY_VERIFY(button->isVisible());
+        button->click();
+        QTRY_COMPARE(bar->value(), bar->maximum());
+        QTRY_VERIFY(!button->isVisible());
     }
 
     void submitWithNoConnectionStaysVisibleAsPending() {

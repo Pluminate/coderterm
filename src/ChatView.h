@@ -105,6 +105,7 @@ private:
     void writePullRequest(); // its two lines, cut to the width it has
     void showState(const QJsonObject &state);
     void showSessions();
+    void placeToBottom(); // the button that goes to the end of the conversation
     void newSession(); // New chat: a placeholder row and tab until the host names the real session
     void openSession(const QString &id); // switch to an existing session, dropping any pending new-chat placeholder
     void giveUpNewSession(); // the host never named it: drop the placeholder, send what was held to the current chat
@@ -121,14 +122,18 @@ private:
     ChatText *text(const QString &body, bool markdown, const char *name);
     void attach(const QStringList &files);
     void addPaste(const QString &pasted, const QString &raw);
-    QString expandPastes(const QString &typed) const;
+    QString expandPastes(const QString &typed, bool full = false) const; // full: the pasted text itself, not the file it was saved as
     void previewPaste(int number);
-    void offerCompaction(const QString &shown, const QString &full); // a long paste went into the box
-    void dropPasteOffer();
-    void labelPaste(const QString &problem = {});
-    void compactPaste();
+    QList<int> lengthyPastesInBox() const;          // the long pastes whose tags are in the box
+    QList<int> pastesToCompact() const;             // those not yet asked about
+    void refreshPasteBar();                         // shown while a long paste is in the box
+    void labelPaste();
+    void startCompaction(const QList<int> &pastes); // on send: the box is held until each one is answered
+    void nextCompaction();
+    void finishOne(const QString &kept, const QString &error);
+    void finishCompaction();
+    void cancelCompaction();                        // stops the wait; nothing is sent, the box is as it was
     void showCompacted(const QJsonObject &message);
-    void replacePaste(const QString &with);
     bool previewImage(const QString &path);
     void readRepo();
     void showCommands();
@@ -255,12 +260,16 @@ private:
     QWidget *m_pasteBar = nullptr;
     QCheckBox *m_pasteCheck = nullptr;
     ComboBox *m_pasteModel = nullptr;
-    // The long paste offered for compaction: what stands for it now, what stood for it at first
-    // (itself, or the file it was saved as), and all of it.
-    QString m_pasteShown, m_pasteInBox, m_pasteFull;
-    int m_pasteId = 0;
-    bool m_pasteBusy = false;
+    QPushButton *m_pasteCancel = nullptr;
     bool m_pastePicked = false; // a model was chosen here
+    bool m_compacting = false;  // a send is waiting for the compactor; the box is read-only meanwhile
+    QList<int> m_compactQueue;  // paste numbers still to be compacted for that send
+    int m_compactIndex = -1;    // the one asked about now
+    int m_compactId = 0;        // its request id; an answer with another id is ignored
+    QStringList m_compactFailures;
+    qint64 m_compactStartedMs = 0;
+    QTimer m_compactWait;       // how long one request may take before it is given up
+    QTimer m_compactClock;      // redraws the elapsed time
     QStringList m_sent;           // what the arrows go through, oldest first
     int m_recall = -1;            // how far back in what was sent; -1 when not looking
     QString m_recalled, m_draft;  // what was put in the box, and what it replaced
@@ -277,8 +286,16 @@ private:
     struct PastedText {
         QString text; // full normalized text, shown on click
         QString sent; // what replaces the tag on submit (text, or a temp file path when huge)
+        QString compacted; // what the compactor kept, when it was asked on send and answered
+        bool compactTried = false; // asked once; when that failed, it goes as it was
     };
     QList<PastedText> m_pastes;
+    // What the box held for one session: its text and the pastes and pictures that text names.
+    struct Draft {
+        QString text;
+        QList<PastedText> pastes;
+        QStringList files;
+    };
     QPointer<ChatText> m_live; // the reply being written
     QString m_liveText;
     QTimer m_flush;
@@ -289,6 +306,7 @@ private:
     bool m_running = false;
     bool m_anyRunning = false;
     bool m_follow = true;
+    QToolButton *m_toBottom = nullptr;
     bool m_wantSidebar = true;
     QPushButton *m_undo = nullptr; // under the sessions, for a while after one is removed
     QTimer m_undoFor;
@@ -299,4 +317,11 @@ private:
     bool m_newAcknowledged = false;  // true once the host switched to an unnamed blank session (session == "")
     QList<QJsonObject> m_heldSends;  // messages written while m_newSession waits for host ack, sent once acknowledged
     QTimer m_newWait;                // how long askagents has to acknowledge the new chat before it is given up
+    QHash<QString, Draft> m_drafts;   // what the box held per session: it stays with the session it was typed in
+    QString m_draftKey;               // the session whose draft is in the box; "" is the chat not named yet
+    bool m_draftKeyKnown = false;     // false until the first session is shown
+    QString m_compactText;            // the box's text when a compaction began: any other change cancels it
+    void switchDraft(const QString &key);
+    void applyDraft(const Draft &draft);
+    Draft mergeDrafts(const Draft &first, const Draft &second) const;
 };
