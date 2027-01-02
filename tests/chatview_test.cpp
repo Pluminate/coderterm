@@ -2440,6 +2440,21 @@ private slots:
         QCOMPARE(told, 0);
         QTRY_COMPARE(program.state(), QLocalSocket::UnconnectedState); // and the program still hears of it
     }
+
+    void sentMessageHasCopyButton() {
+        ChatView chat(nullptr, true);
+        chat.resize(900, 600);
+        chat.show();
+        const QString msg = QStringLiteral("Please fix the build\nand run tests");
+        chat.receive(item("user", msg));
+        auto *copyBtn = chat.findChild<QToolButton *>(QStringLiteral("copyUserMessage"));
+        QVERIFY(copyBtn);
+        QTRY_VERIFY(copyBtn->isVisible());
+        QApplication::clipboard()->clear();
+        copyBtn->click();
+        QCOMPARE(QApplication::clipboard()->text(), msg);
+        QCOMPARE(copyBtn->toolTip(), QStringLiteral("Copied"));
+    }
 };
 
 QTEST_MAIN(ChatViewTest)

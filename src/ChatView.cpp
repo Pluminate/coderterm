@@ -3358,15 +3358,40 @@ void ChatView::addUserBubble(const QString &typed, const QStringList &pictures, 
     view->pictureColor = QColor(m_dark ? "#8cc4ff" : "#1a56db");
     view->openPicture = [this](const QString &path) { previewImage(path); };
     if (!pictures.isEmpty()) view->reshow(); // now that it knows what the tags stand for
+    int beside = 0;
     if (voice) { // you spoke it: its words may not be quite yours
         auto *spoken = new QLabel(bubble);
         spoken->setObjectName(QStringLiteral("spoken"));
         spoken->setPixmap(microphone(QByteArrayLiteral("#dbe4f5"), 16));
         spoken->setToolTip(QStringLiteral("Dictated"));
         inner->addWidget(spoken, 0, Qt::AlignTop);
-        view->setProperty("beside", 16 + inner->spacing());
+        beside += 16 + inner->spacing();
     }
     inner->addWidget(view, 1);
+    auto *copyBtn = new QToolButton(bubble);
+    copyBtn->setObjectName(QStringLiteral("copyUserMessage"));
+    copyBtn->setAccessibleName(QStringLiteral("copyUserMessage"));
+    copyBtn->setToolTip(QStringLiteral("Copy message"));
+    copyBtn->setCursor(Qt::PointingHandCursor);
+    copyBtn->setFocusPolicy(Qt::NoFocus);
+    copyBtn->setFixedSize(22, 22);
+    const QByteArray iconColor = m_dark ? QByteArrayLiteral("#dbe4f5") : QByteArrayLiteral("#3b5280");
+    const QIcon copyIcon(lineIcon(QByteArrayLiteral("<rect x='7' y='7' width='9' height='9' rx='1.5'/><path d='M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-6A1.5 1.5 0 0 0 4 5.5v6A1.5 1.5 0 0 0 5.5 13H7'/>"), iconColor, 14));
+    const QIcon copiedIcon(lineIcon(QByteArrayLiteral("<path d='M4.5 10.5l3.5 3.5 7.5-8'/>"), iconColor, 14));
+    copyBtn->setIcon(copyIcon);
+    copyBtn->setIconSize(QSize(14, 14));
+    connect(copyBtn, &QToolButton::clicked, copyBtn, [copyBtn, typed, copyIcon, copiedIcon] {
+        QApplication::clipboard()->setText(typed);
+        copyBtn->setIcon(copiedIcon);
+        copyBtn->setToolTip(QStringLiteral("Copied"));
+        QTimer::singleShot(1500, copyBtn, [copyBtn, copyIcon] {
+            copyBtn->setIcon(copyIcon);
+            copyBtn->setToolTip(QStringLiteral("Copy message"));
+        });
+    });
+    inner->addWidget(copyBtn, 0, Qt::AlignTop);
+    beside += copyBtn->width() + inner->spacing();
+    view->setProperty("beside", beside);
     bubble->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     layout->addStretch(1);
     layout->addWidget(bubble, 4);
@@ -4297,6 +4322,8 @@ void ChatView::restyle() {
         "#card { background: @panel; border: 1px solid @edge; border-radius: 10px; }"
         "#errorCard { background: @panel; border: 1px solid #dc2626; border-radius: 10px; }"
         "#bubble { background: @bubble; border-radius: 12px; }"
+        "QToolButton#copyUserMessage { background: transparent; border: none; border-radius: 5px; padding: 0; }"
+        "QToolButton#copyUserMessage:hover { background: @copyHover; }"
         "#queued { background: @hover; border: 1px solid @edge; border-radius: 12px; }"
         "#queued QToolButton { padding: 3px 4px; min-width: 14px; }"
         "QToolButton { background: transparent; border: 1px solid transparent; border-radius: 7px; color: @muted; font-size: 13px; padding: 5px 8px; }"
@@ -4358,7 +4385,7 @@ void ChatView::restyle() {
         "QScrollBar::handle:horizontal { background: @edge; border-radius: 3px; min-width: 30px; }"
         "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal, QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { width: 0; background: none; }");
     const std::pair<const char *, QString> colors[] = {{"@back", back}, {"@panel", panel}, {"@field", field}, {"@edge", edge},
-        {"@text", text}, {"@composeEdge", composeEdge}, {"@compose", compose}, {"@muted", muted}, {"@hover", hover}, {"@picked", picked}, {"@bubble", bubble}, {"@accent", accent}};
+        {"@text", text}, {"@composeEdge", composeEdge}, {"@compose", compose}, {"@muted", muted}, {"@hover", hover}, {"@picked", picked}, {"@bubble", bubble}, {"@copyHover", d ? "rgba(255, 255, 255, 0.14)" : "rgba(0, 0, 0, 0.08)"}, {"@accent", accent}};
     for (const auto &[name, color] : colors) sheet.replace(QLatin1String(name), color);
     setStyleSheet(TextFont::apply(sheet));
     m_fontApplied = TextFont::chosenFamily + QString::number(TextFont::chosenSize);
