@@ -74,6 +74,7 @@ struct LiveVoice::Impl {
     uint64_t generation = 0;
     LiveVoiceTranscript transcript;
     QString lastEmitted;
+    QString lastRawText;
     QElapsedTimer lastResultTimer;
     QTimer *stopTimer = nullptr;
 
@@ -118,6 +119,7 @@ struct LiveVoice::Impl {
         active = false;
         transcript.clear();
         lastEmitted.clear();
+        lastRawText.clear();
         lastResultTimer.invalidate();
         emit self->failed(message);
     }
@@ -128,6 +130,7 @@ struct LiveVoice::Impl {
         active = false;
         transcript.clear();
         lastEmitted.clear();
+        lastRawText.clear();
         lastResultTimer.invalidate();
         emit self->finalText(text);
     }
@@ -290,7 +293,9 @@ struct LiveVoice::Impl {
         if (hasResult) {
             const qint64 elapsedMs = lastResultTimer.isValid() ? lastResultTimer.elapsed() : 0;
             const QString combined = transcript.update(text, isFinal, elapsedMs);
-            if (!text.trimmed().isEmpty()) {
+            const QString trimmed = text.trimmed();
+            if (!trimmed.isEmpty() && trimmed != lastRawText) {
+                lastRawText = trimmed;
                 lastResultTimer.restart();
             }
             if (isFinal) {

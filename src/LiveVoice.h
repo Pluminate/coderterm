@@ -9,12 +9,16 @@
 // transcript after a brief silence; this buffer commits the prior utterance
 // instead of discarding it.
 struct LiveVoiceTranscript {
+    static constexpr qint64 kSilencePauseMs = 1500;
+
     QString committed;
     QString current;
+    QList<int> pauseWordCounts;
 
     void clear() {
         committed.clear();
         current.clear();
+        pauseWordCounts.clear();
     }
 
     QString combined() const {
@@ -29,17 +33,37 @@ struct LiveVoiceTranscript {
             if (!current.isEmpty()) {
                 committed = combined();
                 current.clear();
+                pauseWordCounts.clear();
             }
             return combined();
         }
 
-        if (!current.isEmpty() && isUtteranceReset(current, text, elapsedMs)) {
-            committed = combined();
+        if (!current.isEmpty()) {
+            if (isUtteranceReset(current, text, elapsedMs)) {
+                committed = combined();
+                pauseWordCounts.clear();
+            } else if (elapsedMs >= kSilencePauseMs) {
+                const int prevCount = normalizedWords(current).size();
+                const int nextCount = normalizedWords(text).size();
+                if (prevCount > 0 && nextCount > prevCount &&
+                    (pauseWordCounts.isEmpty() || pauseWordCounts.last() < prevCount)) {
+                    pauseWordCounts.append(prevCount);
+                }
+            }
         }
-        current = text;
+
+        if (!pauseWordCounts.isEmpty()) {
+            const int nextCount = normalizedWords(text).size();
+            while (!pauseWordCounts.isEmpty() && pauseWordCounts.last() >= nextCount) {
+                pauseWordCounts.removeLast();
+            }
+        }
+
+        current = applyPauseCommas(text, pauseWordCounts);
         if (isFinal) {
             committed = combined();
             current.clear();
+            pauseWordCounts.clear();
         }
         return combined();
     }
@@ -54,7 +78,7 @@ struct LiveVoiceTranscript {
         if (prevWords.size() >= 2 && prevWords.at(1) == nextWords.first()) return false;
 
         if (prevWords.size() >= 2 && nextWords.size() < prevWords.size()) return true;
-        if (elapsedMs >= 1500) return true;
+        if (elapsedMs >= kSilencePauseMs) return true;
 
         if (prevWords.size() >= 3) {
             for (const QString &w : nextWords) {
@@ -66,12 +90,43 @@ struct LiveVoiceTranscript {
     }
 
 private:
+    static bool isPunctuation(QChar ch) {
+        return ch == QLatin1Char(',') || ch == QLatin1Char('.') ||
+               ch == QLatin1Char('!') || ch == QLatin1Char('?') ||
+               ch == QLatin1Char(';') || ch == QLatin1Char(':');
+    }
+
     static bool endsWithPunctuation(const QString &s) {
-        if (s.isEmpty()) return false;
-        const QChar last = s.at(s.size() - 1);
-        return last == QLatin1Char(',') || last == QLatin1Char('.') ||
-               last == QLatin1Char('!') || last == QLatin1Char('?') ||
-               last == QLatin1Char(';') || last == QLatin1Char(':');
+        return !s.isEmpty() && isPunctuation(s.at(s.size() - 1));
+    }
+
+    static QString applyPauseCommas(const QString &s, const QList<int> &wordCounts) {
+        if (wordCounts.isEmpty()) return s;
+        QString out;
+        out.reserve(s.size() + wordCounts.size());
+        int wordIndex = 0;
+        int pauseIdx = 0;
+        bool inWord = false;
+        for (int i = 0; i < s.size(); ++i) {
+            const QChar ch = s.at(i);
+            const bool isWordChar = ch.isLetterOrNumber() || ch == QLatin1Char('\'');
+            if (isWordChar) {
+                if (!inWord) {
+                    inWord = true;
+                    ++wordIndex;
+                }
+            } else if (inWord) {
+                inWord = false;
+                if (pauseIdx < wordCounts.size() && wordIndex == wordCounts.at(pauseIdx)) {
+                    if (!isPunctuation(ch)) {
+                        out.append(QLatin1Char(','));
+                    }
+                    ++pauseIdx;
+                }
+            }
+            out.append(ch);
+        }
+        return out;
     }
 
     static QStringList normalizedWords(const QString &s) {

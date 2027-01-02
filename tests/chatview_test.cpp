@@ -1939,6 +1939,27 @@ private slots:
         QCOMPARE(stopOnSilence.update(QString(), true, 500),
                  QStringLiteral("hello there"));
         QCOMPARE(stopOnSilence.combined(), QStringLiteral("hello there"));
+
+        // Silence pause without utterance reset (recognizer keeps extending the same partial)
+        // inserts a comma at the pause boundary and preserves it across subsequent partials.
+        LiveVoiceTranscript pauseExtend;
+        QCOMPARE(pauseExtend.update(QStringLiteral("I went to the store"), false, 0),
+                 QStringLiteral("I went to the store"));
+        QCOMPARE(pauseExtend.update(QStringLiteral("I went to the store and bought milk"), false, 1600),
+                 QStringLiteral("I went to the store, and bought milk"));
+        QCOMPARE(pauseExtend.update(QStringLiteral("I went to the store and bought milk and eggs"), false, 200),
+                 QStringLiteral("I went to the store, and bought milk and eggs"));
+        QCOMPARE(pauseExtend.update(QStringLiteral("I went to the store and bought milk and eggs then came home"), false, 1800),
+                 QStringLiteral("I went to the store, and bought milk and eggs, then came home"));
+        QCOMPARE(pauseExtend.update(QStringLiteral("I went to the store and bought milk and eggs then came home"), true, 300),
+                 QStringLiteral("I went to the store, and bought milk and eggs, then came home"));
+
+        // Silence pause without reset does not duplicate existing punctuation.
+        LiveVoiceTranscript pausePunct;
+        QCOMPARE(pausePunct.update(QStringLiteral("Hello there."), false, 0),
+                 QStringLiteral("Hello there."));
+        QCOMPARE(pausePunct.update(QStringLiteral("Hello there. How are you"), false, 1700),
+                 QStringLiteral("Hello there. How are you"));
     }
 
     void batchAskagentsVoiceFlowRemainsCompatibleWhenLiveVoiceUnavailable() {
