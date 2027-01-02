@@ -1,4 +1,5 @@
 #include "TaskOutputDialog.h"
+#include "MenuStyle.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QDateTime>
@@ -28,7 +29,12 @@ TaskOutputDialog::TaskOutputDialog(const QString &command, QWidget *parent)
     auto *headerLayout = new QHBoxLayout();
     headerLayout->setSpacing(10);
 
-    auto *titleLabel = new QLabel(QStringLiteral("⚡ <b>%1</b>").arg(command.toHtmlEscaped()), this);
+    auto *titleIcon = new QLabel(this);
+    titleIcon->setPixmap(MenuStyle::makeIcon(MenuIcons::kFlash, true, "#38bdf8").pixmap(16, 16));
+    titleIcon->setFixedSize(16, 16);
+    headerLayout->addWidget(titleIcon);
+
+    auto *titleLabel = new QLabel(QStringLiteral("<b>%1</b>").arg(command.toHtmlEscaped()), this);
     titleLabel->setStyleSheet(QStringLiteral("font-size: 14px; color: #38bdf8;"));
     headerLayout->addWidget(titleLabel, 1);
 
@@ -45,13 +51,17 @@ TaskOutputDialog::TaskOutputDialog(const QString &command, QWidget *parent)
     auto *btnLayout = new QHBoxLayout();
     btnLayout->setSpacing(10);
 
-    m_stopBtn = new QPushButton(QStringLiteral("■ Stop Task"), this);
+    m_stopBtn = new QPushButton(QStringLiteral("Stop Task"), this);
+    m_stopBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kStop, true, "#ffffff"));
+    m_stopBtn->setIconSize(QSize(12, 12));
     m_stopBtn->setObjectName(QStringLiteral("stopBtn"));
     m_stopBtn->setCursor(Qt::PointingHandCursor);
     connect(m_stopBtn, &QPushButton::clicked, this, &TaskOutputDialog::stopRequested);
     btnLayout->addWidget(m_stopBtn);
 
-    m_rerunBtn = new QPushButton(QStringLiteral("↻ Re-run"), this);
+    m_rerunBtn = new QPushButton(QStringLiteral("Re-run"), this);
+    m_rerunBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kRefresh, true, "#ffffff"));
+    m_rerunBtn->setIconSize(QSize(13, 13));
     m_rerunBtn->setObjectName(QStringLiteral("rerunBtn"));
     m_rerunBtn->setCursor(Qt::PointingHandCursor);
     connect(m_rerunBtn, &QPushButton::clicked, this, &TaskOutputDialog::rerunRequested);

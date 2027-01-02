@@ -12,6 +12,7 @@
 #include <QVBoxLayout>
 #include "CoreBridge.h"
 #include "DiffViewerDialog.h"
+#include "MenuStyle.h"
 
 struct CommitDialog::PendingCommit {
     bool active = false;
@@ -106,7 +107,9 @@ CommitDialog::CommitDialog(const QString &cwd, QWidget *parent,
     msgHeader->addWidget(new QLabel(QStringLiteral("Commit Message:"), this));
     msgHeader->addStretch();
 
-    m_aiBtn = new QPushButton(QStringLiteral("✨ Generate with AI"), this);
+    m_aiBtn = new QPushButton(QStringLiteral("Generate with AI"), this);
+    m_aiBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kSparkle, true, "#ffffff"));
+    m_aiBtn->setIconSize(QSize(14, 14));
     m_aiBtn->setObjectName(QStringLiteral("aiBtn"));
     connect(m_aiBtn, &QPushButton::clicked, this, &CommitDialog::generateAiMessage);
     msgHeader->addWidget(m_aiBtn);

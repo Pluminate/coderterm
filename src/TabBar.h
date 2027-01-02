@@ -128,6 +128,7 @@ private:
     QToolButton *m_maxBtn = nullptr;
     QToolButton *m_winCloseBtn = nullptr;
     QMenu *m_appMenu = nullptr;
+    bool m_maximized = false;
     bool m_dark = true;
     bool m_captionPressing = false;
     QPoint m_captionPressPos;

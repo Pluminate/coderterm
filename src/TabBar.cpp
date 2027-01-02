@@ -112,12 +112,14 @@ TabItem::TabItem(int id, const QString &title, QWidget *parent)
     connect(m_edit, &QLineEdit::editingFinished, this, &TabItem::finishRename);
     layout->addWidget(m_edit, 1);
 
-    m_closeBtn = new QPushButton(QStringLiteral("×"), this);
+    m_closeBtn = new QPushButton(this);
+    m_closeBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kClose, true, "#666666"));
+    m_closeBtn->setIconSize(QSize(11, 11));
     m_closeBtn->setFixedSize(16, 16);
     m_closeBtn->setCursor(Qt::PointingHandCursor);
     m_closeBtn->setStyleSheet(QStringLiteral(
-        "QPushButton { background: transparent; border: none; color: #666666; font-size: 14px; font-weight: bold; line-height: 14px; }"
-        "QPushButton:hover { color: #ffffff; background: #333333; border-radius: 8px; }"
+        "QPushButton { background: transparent; border: none; }"
+        "QPushButton:hover { background: #333333; border-radius: 8px; }"
     ));
     connect(m_closeBtn, &QPushButton::clicked, this, [this] {
         emit closeRequested(m_id);
@@ -158,13 +160,14 @@ void TabItem::setDark(bool dark) {
     m_edit->setStyleSheet(dark
         ? QStringLiteral("QLineEdit { background: #111; color: #fff; border: 1px solid #38bdf8; border-radius: 2px; padding: 1px 4px; font-size: 11px; }")
         : QStringLiteral("QLineEdit { background: #fff; color: #0f172a; border: 1px solid #0284c7; border-radius: 2px; padding: 1px 4px; font-size: 11px; }"));
+    m_closeBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kClose, dark, dark ? "#666666" : "#64748b"));
     m_closeBtn->setStyleSheet(dark
         ? QStringLiteral(
-            "QPushButton { background: transparent; border: none; color: #666666; font-size: 14px; font-weight: bold; line-height: 14px; }"
-            "QPushButton:hover { color: #ffffff; background: #333333; border-radius: 8px; }")
+            "QPushButton { background: transparent; border: none; }"
+            "QPushButton:hover { background: #333333; border-radius: 8px; }")
         : QStringLiteral(
-            "QPushButton { background: transparent; border: none; color: #64748b; font-size: 14px; font-weight: bold; line-height: 14px; }"
-            "QPushButton:hover { color: #0f172a; background: #cbd5e1; border-radius: 8px; }"));
+            "QPushButton { background: transparent; border: none; }"
+            "QPushButton:hover { background: #cbd5e1; border-radius: 8px; }"));
     setActive(m_active);
 }
 
@@ -342,13 +345,14 @@ TabBar::TabBar(QWidget *parent) : QFrame(parent) {
     m_mainLayout->addLayout(m_tabLayout, 1);
 
     m_addBtn = new QToolButton(this);
-    m_addBtn->setText(QStringLiteral("+"));
+    m_addBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kAdd, true, "#94a3b8"));
+    m_addBtn->setIconSize(QSize(16, 16));
     m_addBtn->setToolTip(QStringLiteral("New tab (Ctrl+T)"));
     m_addBtn->setAutoRaise(true);
     m_addBtn->setFixedSize(34, 38);
     m_addBtn->setStyleSheet(QStringLiteral(
-        "QToolButton { background: transparent; border: none; color: #94a3b8; font-size: 17px; font-weight: 300; }"
-        "QToolButton:hover { background: #222222; color: #ffffff; }"
+        "QToolButton { background: transparent; border: none; }"
+        "QToolButton:hover { background: #222222; }"
     ));
     connect(m_addBtn, &QToolButton::clicked, this, &TabBar::newTabRequested);
     m_mainLayout->addWidget(m_addBtn, 0);
@@ -380,11 +384,12 @@ TabBar::TabBar(QWidget *parent) : QFrame(parent) {
 
 #ifndef Q_OS_MACOS
     const QString winBtnStyle = QStringLiteral(
-        "QToolButton { background: transparent; border: none; color: #cccccc; font-size: 12px; }"
-        "QToolButton:hover { background: #2a2a2a; color: #ffffff; }"
+        "QToolButton { background: transparent; border: none; }"
+        "QToolButton:hover { background: #2a2a2a; }"
     );
     m_minBtn = new QToolButton(this);
-    m_minBtn->setText(QStringLiteral("─"));
+    m_minBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kMinimize, true, "#cccccc"));
+    m_minBtn->setIconSize(QSize(12, 12));
     m_minBtn->setToolTip(QStringLiteral("Minimize"));
     m_minBtn->setFixedSize(46, 38);
     m_minBtn->setStyleSheet(winBtnStyle);
@@ -392,7 +397,8 @@ TabBar::TabBar(QWidget *parent) : QFrame(parent) {
     m_mainLayout->addWidget(m_minBtn, 0);
 
     m_maxBtn = new QToolButton(this);
-    m_maxBtn->setText(QStringLiteral("□"));
+    m_maxBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kMaximize, true, "#cccccc"));
+    m_maxBtn->setIconSize(QSize(12, 12));
     m_maxBtn->setToolTip(QStringLiteral("Maximize"));
     m_maxBtn->setFixedSize(46, 38);
     m_maxBtn->setStyleSheet(winBtnStyle);
@@ -400,12 +406,13 @@ TabBar::TabBar(QWidget *parent) : QFrame(parent) {
     m_mainLayout->addWidget(m_maxBtn, 0);
 
     m_winCloseBtn = new QToolButton(this);
-    m_winCloseBtn->setText(QStringLiteral("×"));
+    m_winCloseBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kClose, true, "#cccccc"));
+    m_winCloseBtn->setIconSize(QSize(12, 12));
     m_winCloseBtn->setToolTip(QStringLiteral("Close"));
     m_winCloseBtn->setFixedSize(46, 38);
     m_winCloseBtn->setStyleSheet(QStringLiteral(
-        "QToolButton { background: transparent; border: none; color: #cccccc; font-size: 16px; }"
-        "QToolButton:hover { background: #e81123; color: #ffffff; }"
+        "QToolButton { background: transparent; border: none; }"
+        "QToolButton:hover { background: #e81123; }"
     ));
     connect(m_winCloseBtn, &QToolButton::clicked, this, &TabBar::windowCloseRequested);
     m_mainLayout->addWidget(m_winCloseBtn, 0);
@@ -452,35 +459,39 @@ void TabBar::setDark(bool dark) {
         ? QStringLiteral("TabBar { background-color: #111111; border-bottom: 1px solid #222222; }")
         : QStringLiteral("TabBar { background-color: #f3f4f6; border-bottom: 1px solid #e2e8f0; }"));
 
-    const QString actionStyle = dark
-        ? QStringLiteral("QToolButton { background: transparent; border: none; color: #94a3b8; font-size: %1px; font-weight: %2; }"
-                         "QToolButton:hover { background: #222222; color: #ffffff; }")
-        : QStringLiteral("QToolButton { background: transparent; border: none; color: #475569; font-size: %1px; font-weight: %2; }"
-                         "QToolButton:hover { background: #e2e8f0; color: #0f172a; }");
-    if (m_addBtn) m_addBtn->setStyleSheet(actionStyle.arg(17).arg(300));
+    const QString btnHoverStyle = dark
+        ? QStringLiteral("QToolButton { background: transparent; border: none; } QToolButton:hover { background: #222222; }")
+        : QStringLiteral("QToolButton { background: transparent; border: none; } QToolButton:hover { background: #e2e8f0; }");
+    if (m_addBtn) {
+        m_addBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kAdd, dark, dark ? "#94a3b8" : "#475569"));
+        m_addBtn->setStyleSheet(btnHoverStyle);
+    }
     if (m_menuBtn) {
         m_menuBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kChevronDown, dark, dark ? "#94a3b8" : "#475569"));
-        m_menuBtn->setStyleSheet(dark
-            ? QStringLiteral("QToolButton { background: transparent; border: none; } QToolButton:hover { background: #222222; }")
-            : QStringLiteral("QToolButton { background: transparent; border: none; } QToolButton:hover { background: #e2e8f0; }"));
+        m_menuBtn->setStyleSheet(btnHoverStyle);
     }
 
     if (m_settingsBtn) {
         m_settingsBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kSettings, dark, dark ? "#94a3b8" : "#475569"));
-        m_settingsBtn->setStyleSheet(dark
-            ? QStringLiteral("QToolButton { background: transparent; border: none; } QToolButton:hover { background: #222222; }")
-            : QStringLiteral("QToolButton { background: transparent; border: none; } QToolButton:hover { background: #e2e8f0; }"));
+        m_settingsBtn->setStyleSheet(btnHoverStyle);
     }
 
     const QString winBtnStyle = dark
-        ? QStringLiteral("QToolButton { background: transparent; border: none; color: #cccccc; font-size: 12px; } QToolButton:hover { background: #2a2a2a; color: #ffffff; }")
-        : QStringLiteral("QToolButton { background: transparent; border: none; color: #334155; font-size: 12px; } QToolButton:hover { background: #e2e8f0; color: #0f172a; }");
-    if (m_minBtn) m_minBtn->setStyleSheet(winBtnStyle);
-    if (m_maxBtn) m_maxBtn->setStyleSheet(winBtnStyle);
+        ? QStringLiteral("QToolButton { background: transparent; border: none; } QToolButton:hover { background: #2a2a2a; }")
+        : QStringLiteral("QToolButton { background: transparent; border: none; } QToolButton:hover { background: #e2e8f0; }");
+    const char *winIconColor = dark ? "#cccccc" : "#334155";
+    if (m_minBtn) {
+        m_minBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kMinimize, dark, winIconColor));
+        m_minBtn->setStyleSheet(winBtnStyle);
+    }
+    if (m_maxBtn) {
+        m_maxBtn->setIcon(MenuStyle::makeIcon(m_maximized ? MenuIcons::kRestore : MenuIcons::kMaximize, dark, winIconColor));
+        m_maxBtn->setStyleSheet(winBtnStyle);
+    }
     if (m_winCloseBtn) {
-        m_winCloseBtn->setStyleSheet(dark
-            ? QStringLiteral("QToolButton { background: transparent; border: none; color: #cccccc; font-size: 16px; } QToolButton:hover { background: #e81123; color: #ffffff; }")
-            : QStringLiteral("QToolButton { background: transparent; border: none; color: #334155; font-size: 16px; } QToolButton:hover { background: #e81123; color: #ffffff; }"));
+        m_winCloseBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kClose, dark, winIconColor));
+        m_winCloseBtn->setStyleSheet(QStringLiteral(
+            "QToolButton { background: transparent; border: none; } QToolButton:hover { background: #e81123; }"));
     }
 
     for (auto *item : m_tabs) {
@@ -489,8 +500,10 @@ void TabBar::setDark(bool dark) {
 }
 
 void TabBar::setMaximizedState(bool maximized) {
+    m_maximized = maximized;
     if (!m_maxBtn) return;
-    m_maxBtn->setText(maximized ? QStringLiteral("❐") : QStringLiteral("□"));
+    const char *winIconColor = m_dark ? "#cccccc" : "#334155";
+    m_maxBtn->setIcon(MenuStyle::makeIcon(maximized ? MenuIcons::kRestore : MenuIcons::kMaximize, m_dark, winIconColor));
     m_maxBtn->setToolTip(maximized ? QStringLiteral("Restore") : QStringLiteral("Maximize"));
 }
 

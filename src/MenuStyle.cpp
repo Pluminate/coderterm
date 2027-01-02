@@ -524,4 +524,30 @@ const char *kRename = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 1
 
 const char *kChevronDown = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'><path d='M3.5 5.75L8 10.25L12.5 5.75' stroke='@COLOR@' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>";
 
+const char *kArrowUp = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'><path d='M8 12.5V3.5M4 7.5L8 3.5L12 7.5' stroke='@COLOR@' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/></svg>";
+
+const char *kArrowDown = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'><path d='M8 3.5V12.5M4 8.5L8 12.5L12 8.5' stroke='@COLOR@' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/></svg>";
+
+const char *kMinimize = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'><path d='M3 8.5H13' stroke='@COLOR@' stroke-width='1.4' stroke-linecap='round'/></svg>";
+
+const char *kMaximize = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'><rect x='3' y='3' width='10' height='10' rx='1' stroke='@COLOR@' stroke-width='1.3'/></svg>";
+
+const char *kRestore = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'><rect x='2.5' y='5' width='8.5' height='8.5' rx='1' stroke='@COLOR@' stroke-width='1.3'/><path d='M5.5 5V3.5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H11' stroke='@COLOR@' stroke-width='1.3'/></svg>";
+
+const char *kSparkle = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'><path d='M8 1.5L9.6 6.4L14.5 8L9.6 9.6L8 14.5L6.4 9.6L1.5 8L6.4 6.4L8 1.5Z' stroke='@COLOR@' stroke-width='1.3' stroke-linejoin='round'/></svg>";
+
+const char *kStop = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect x='3.5' y='3.5' width='9' height='9' rx='1.5' fill='@COLOR@'/></svg>";
+
+const char *kRefresh = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'><path d='M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3.5H10' stroke='@COLOR@' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/></svg>";
+
+const char *kTerminal = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'><rect x='1.75' y='2.5' width='12.5' height='11' rx='1.8' stroke='@COLOR@' stroke-width='1.2'/><path d='M1.75 5.75H14.25' stroke='@COLOR@' stroke-width='1.2'/><path d='M4.25 7.75L6.5 9.5L4.25 11.25M7.75 11.25H11' stroke='@COLOR@' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/></svg>";
+
+const char *kGrip = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='5.5' cy='4' r='1.1' fill='@COLOR@'/><circle cx='10.5' cy='4' r='1.1' fill='@COLOR@'/><circle cx='5.5' cy='8' r='1.1' fill='@COLOR@'/><circle cx='10.5' cy='8' r='1.1' fill='@COLOR@'/><circle cx='5.5' cy='12' r='1.1' fill='@COLOR@'/><circle cx='10.5' cy='12' r='1.1' fill='@COLOR@'/></svg>";
+
+const char *kPlayFilled = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M4.5 3.2L12.8 8L4.5 12.8V3.2Z' fill='@COLOR@'/></svg>";
+
+const char *kCheck = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'><path d='M3.2 8.4L6.4 11.6L12.8 4.4' stroke='@COLOR@' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>";
+
+const char *kDot = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='4' fill='@COLOR@'/></svg>";
+
 }  // namespace MenuIcons

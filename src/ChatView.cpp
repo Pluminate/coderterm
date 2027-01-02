@@ -1002,11 +1002,15 @@ void drawChevron(QPainter *painter, const QPointF &center, bool open, const QCol
 
 // For buttons. Mid grey reads on the light theme and the dark one alike.
 QIcon chevronIcon(bool open) {
+    const QByteArray svg = open
+        ? QByteArrayLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='#8b919c' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'><path d='M3.5 5.75L8 10.25l4.5-4.5'/></svg>")
+        : QByteArrayLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='#8b919c' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'><path d='M5.75 3.5L10.25 8l-4.5 4.5'/></svg>");
+    QSvgRenderer renderer(svg);
     QPixmap pixmap(32, 32);
     pixmap.setDevicePixelRatio(2);
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
-    drawChevron(&painter, {8, 8}, open, QColor("#8b919c"));
+    renderer.render(&painter, QRectF(0, 0, 16, 16));
     painter.end();
     return QIcon(pixmap);
 }
@@ -1569,7 +1573,8 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_newTabButton = new QToolButton(m_sessionTabsBar);
     m_newTabButton->setObjectName(QStringLiteral("newSessionTab"));
     m_newTabButton->setAccessibleName(QStringLiteral("newSession"));
-    m_newTabButton->setText(QStringLiteral("+"));
+    m_newTabButton->setIcon(MenuStyle::makeIcon(MenuIcons::kAdd, m_dark, "#8b919c"));
+    m_newTabButton->setIconSize(QSize(14, 14));
     m_newTabButton->setToolTip(QStringLiteral("New chat"));
     m_newTabButton->setCursor(Qt::PointingHandCursor);
     m_newTabButton->setFocusPolicy(Qt::NoFocus);
@@ -1722,7 +1727,8 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     top->addWidget(m_paneButton);
     auto *leave = new QToolButton(header);
     leave->setObjectName(QStringLiteral("closeChat"));
-    leave->setText(QStringLiteral("✕"));
+    leave->setIcon(MenuStyle::makeIcon(MenuIcons::kClose, m_dark, "#8b919c"));
+    leave->setIconSize(QSize(14, 14));
     leave->setToolTip(QStringLiteral("Close the chat and return to the terminal"));
     leave->setCursor(Qt::PointingHandCursor);
     connect(leave, &QToolButton::clicked, this, [this] { confirmClose(); });
@@ -1758,7 +1764,8 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     // Over the corner of the conversation while it is not at its end: one click goes there.
     m_toBottom = new QToolButton(m_scroll);
     m_toBottom->setObjectName(QStringLiteral("scrollToBottom"));
-    m_toBottom->setText(QStringLiteral("\u2193"));
+    m_toBottom->setIcon(MenuStyle::makeIcon(MenuIcons::kArrowDown, m_dark, "#8b919c"));
+    m_toBottom->setIconSize(QSize(15, 15));
     m_toBottom->setToolTip(QStringLiteral("Scroll to the latest message"));
     m_toBottom->setCursor(Qt::PointingHandCursor);
     m_toBottom->setFixedSize(30, 30);
@@ -1792,7 +1799,9 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_status = new QLabel(m_statusBar);
     m_status->setObjectName(QStringLiteral("muted"));
     status->addWidget(m_status, 1);
-    m_stop = new QPushButton(QStringLiteral("■  Stop"), m_statusBar);
+    m_stop = new QPushButton(QStringLiteral("Stop"), m_statusBar);
+    m_stop->setIcon(MenuStyle::makeIcon(MenuIcons::kStop, m_dark, "#8b919c"));
+    m_stop->setIconSize(QSize(11, 11));
     m_stop->setObjectName(QStringLiteral("plain"));
     connect(m_stop, &QPushButton::clicked, this, [this] { send({{"type", "stop"}}); });
     status->addWidget(m_stop);
@@ -1909,10 +1918,8 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
         return false;
     };
     connect(m_input, &QPlainTextEdit::textChanged, this, [this] {
-        if (m_compacting && m_input->toPlainText() != m_compactText) cancelCompaction();
         if (m_shellMode && !m_input->toPlainText().startsWith(QLatin1Char('!'))) setShellMode(false);
         showCommands();
-        refreshPasteBar();
     });
     connect(m_commands, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
         m_input->setPlainText(item->text() + QLatin1Char(' '));
@@ -1922,42 +1929,13 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     });
     composer->addWidget(m_input);
 
-    // A long paste is compacted by a cheap model when the message is sent, if this is ticked.
-    m_pasteBar = new QWidget(m_composer);
-    auto *pasteRow = new QHBoxLayout(m_pasteBar);
-    pasteRow->setContentsMargins(0, 0, 0, 0);
-    pasteRow->setSpacing(8);
-    m_pasteCheck = new QCheckBox(m_pasteBar);
-    m_pasteCheck->setObjectName(QStringLiteral("compactPaste"));
-    m_pasteCheck->setToolTip(QStringLiteral("On send, the pasted text goes to the chosen model, which picks the lines to keep. "
-                                            "They stay word for word; untick to send it all."));
-    pasteRow->addWidget(m_pasteCheck);
-    m_pasteModel = new ComboBox(m_dark, m_pasteBar);
-    m_pasteModel->setObjectName(QStringLiteral("compactModel"));
-    m_pasteModel->setToolTip(QStringLiteral("Model that compacts the paste"));
-    m_pasteModel->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    m_pasteModel->setMaximumWidth(280);
-    pasteRow->addWidget(m_pasteModel);
-    m_pasteCancel = new QPushButton(QStringLiteral("Cancel"), m_pasteBar);
-    m_pasteCancel->setObjectName(QStringLiteral("cancelCompact"));
-    m_pasteCancel->setCursor(Qt::PointingHandCursor);
-    m_pasteCancel->hide();
-    connect(m_pasteCancel, &QPushButton::clicked, this, [this] { cancelCompaction(); });
-    pasteRow->addWidget(m_pasteCancel);
-    pasteRow->addStretch();
-    m_pasteBar->hide();
-    composer->addWidget(m_pasteBar);
-    connect(m_pasteCheck, &QCheckBox::toggled, this, [this] { labelPaste(); });
-    connect(m_pasteModel, &QComboBox::activated, this, [this] {
-        m_pastePicked = true; // "" is a pick too: the default
-    });
     m_compactWait.setSingleShot(true);
     m_compactWait.setInterval(120000); // askagents gives up on its own sooner
     connect(&m_compactWait, &QTimer::timeout, this, [this] {
         if (m_compacting) finishOne({}, QStringLiteral("no answer in time"));
     });
     m_compactClock.setInterval(1000);
-    connect(&m_compactClock, &QTimer::timeout, this, [this] { labelPaste(); });
+    connect(&m_compactClock, &QTimer::timeout, this, [this] { updateCompactionLabel(); });
 
     auto *tools = new QHBoxLayout();
     tools->setSpacing(4);
@@ -2195,11 +2173,6 @@ void ChatView::submit() {
         if (!cmd.isEmpty()) runShell(cmd);
         return;
     }
-    // A long paste that is to be compacted goes first. The box is held until the answers are in, then this runs again.
-    if (m_pasteCheck->isChecked() && m_socket && m_socket->state() == QLocalSocket::ConnectedState) {
-        const QList<int> todo = pastesToCompact();
-        if (!todo.isEmpty()) return startCompaction(todo);
-    }
     // Only the pictures still named go, so that "[Image #2]" is the second one sent.
     QStringList images;
     QString text;
@@ -2213,8 +2186,14 @@ void ChatView::submit() {
         done = match.capturedEnd();
     }
     text += typed.mid(done);
-    text = expandPastes(text);
     const bool dictated = m_dictated;
+    const bool connected = m_socket && m_socket->state() == QLocalSocket::ConnectedState;
+    // A long paste that is to be compacted shows immediately on the blue sent bubble, compacts first, then sends.
+    if (m_autoCompactPaste && connected && !m_state.value("compactModels").toArray().isEmpty() && !text.startsWith(QLatin1Char('/'))) {
+        const QList<int> todo = pastesToCompact();
+        if (!todo.isEmpty()) return startCompaction(text, images, dictated, todo);
+    }
+    text = expandPastes(text);
     QJsonObject message{{"type", "send"}, {"text", text}, {"images", QJsonArray::fromStringList(images)}};
     if (dictated) message.insert("voice", true); // the agent is told that words may be misheard
     remember(text);
@@ -2224,11 +2203,8 @@ void ChatView::submit() {
     m_commands->hide();
     m_files.clear();
     m_pastes.clear();
-    m_pasteCheck->setChecked(false); // each send chooses again
     m_follow = true;
     // Shown at once, even while a reply runs. Queued so that the host's echo (receive) is matched to it and not shown twice.
-    const bool connected = m_socket && m_socket->state() == QLocalSocket::ConnectedState;
-    const QStringList failed = std::exchange(m_compactFailures, {});
     if (!text.startsWith(QLatin1Char('/'))) {
         flushDelta(); // what the agent says next goes below this
         m_live = nullptr;
@@ -2236,14 +2212,6 @@ void ChatView::submit() {
         addUserBubble(text, images, dictated);
         // Not queued when it cannot go: no echo will come for it, so it would only be a stale entry.
         if (connected) m_pendingUsers.append({text, images, dictated});
-    }
-    if (!failed.isEmpty()) { // sent as it was: say why
-        auto *note = new QLabel(QStringLiteral("Not compacted (%1). Sent the whole paste.").arg(failed.join(QStringLiteral("; "))));
-        note->setObjectName(QStringLiteral("compactFailed"));
-        note->setTextFormat(Qt::PlainText);
-        note->setWordWrap(true);
-        note->setAlignment(Qt::AlignRight);
-        append(note);
     }
     if (!connected) { // send() drops it without a word, so say so in the chat
         auto *note = new QLabel(QStringLiteral("Not sent: the chat is not connected to the agent."));
@@ -2595,7 +2563,6 @@ void ChatView::applyDraft(const Draft &draft) {
     m_pastes = draft.pastes;
     m_files = draft.files;
     m_input->moveCursor(QTextCursor::End);
-    refreshPasteBar();
 }
 
 // Two drafts as one: the second follows the first, and its tags are numbered after the first's.
@@ -2766,7 +2733,8 @@ void ChatView::showSessions() {
                 auto *closeBtn = new QToolButton(m_sessionTabs);
                 closeBtn->setObjectName(QStringLiteral("sessionTabClose"));
                 closeBtn->setAccessibleName(QStringLiteral("closeSessionTab"));
-                closeBtn->setText(QStringLiteral("×"));
+                closeBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kClose, m_dark, "#8b919c"));
+                closeBtn->setIconSize(QSize(10, 10));
                 closeBtn->setToolTip(QStringLiteral("Close session"));
                 closeBtn->setCursor(Qt::PointingHandCursor);
                 closeBtn->setFocusPolicy(Qt::NoFocus);
@@ -2985,12 +2953,13 @@ void ChatView::showState(const QJsonObject &state) {
     QList<std::pair<QString, QString>> models{{QStringLiteral("Model: auto"), QString()}};
     for (const QJsonValue &v : state.value("models").toArray()) models << std::pair{v.toString(), v.toString()};
     fill(m_model, models, state.value("model").toString());
-    QList<std::pair<QString, QString>> cheap;
-    for (const QJsonValue &v : state.value("compactModels").toArray())
-        cheap << std::pair{v.toObject().value("label").toString(), v.toObject().value("id").toString()};
-    // Your pick stands; until there is one here, the one used last time.
-    fill(m_pasteModel, cheap, m_pastePicked ? m_pasteModel->currentData().toString() : state.value("compactModel").toString());
-    refreshPasteBar();
+    if (!m_pastePicked) {
+        m_compactModel = state.value("compactModel").toString();
+        if (m_compactModel.isEmpty()) {
+            const QJsonArray cheap = state.value("compactModels").toArray();
+            if (!cheap.isEmpty()) m_compactModel = cheap.first().toObject().value("id").toString();
+        }
+    }
     m_effort->setCurrentIndex(qMax(0, m_effort->findData(state.value("effort").toString())));
     m_effort->setMinimumWidth(m_effort->fontMetrics().horizontalAdvance(m_effort->currentText()) + 50);
 
@@ -3109,9 +3078,10 @@ void ChatView::showQueue() {
         label->setMinimumWidth(qMin(40, label->sizeHint().width()));
         inner->setSpacing(2);
         inner->addWidget(label);
-        const auto button = [this, bubble, inner, id](const QString &icon, const char *name, const QString &tip, bool edit) {
+        const auto button = [this, bubble, inner, id](const char *svgIcon, const char *name, const QString &tip, bool edit) {
             auto *b = new QToolButton(bubble);
-            b->setText(icon);
+            b->setIcon(MenuStyle::makeIcon(svgIcon, m_dark, "#8b919c"));
+            b->setIconSize(QSize(12, 12));
             b->setAccessibleName(QLatin1String(name));
             b->setToolTip(tip);
             b->setCursor(Qt::PointingHandCursor);
@@ -3127,8 +3097,8 @@ void ChatView::showQueue() {
             connect(now, &QToolButton::clicked, this, [this, id] { send({{"type", "sendNow"}, {"id", id}}); });
             inner->addWidget(now);
         }
-        button(QStringLiteral("✎"), "editQueued", QStringLiteral("Edit in the message box"), true);
-        button(QStringLiteral("✕"), "dropQueued", QStringLiteral("Remove from the queue"), false);
+        button(MenuIcons::kRename, "editQueued", QStringLiteral("Edit in the message box"), true);
+        button(MenuIcons::kClose, "dropQueued", QStringLiteral("Remove from the queue"), false);
         layout->addStretch(1);
         layout->addWidget(bubble);
         m_queued->addWidget(row);
@@ -3345,14 +3315,18 @@ void ChatView::flushDelta() {
     }
 }
 
-void ChatView::addUserBubble(const QString &typed, const QStringList &pictures, bool voice) {
+QFrame *ChatView::addUserBubble(const QString &typed, const QStringList &pictures, bool voice) {
     auto *row = new QWidget();
     auto *layout = new QHBoxLayout(row);
     layout->setContentsMargins(0, 6, 0, 2);
     auto *bubble = new QFrame(row);
     bubble->setObjectName(QStringLiteral("bubble"));
-    auto *inner = new QHBoxLayout(bubble);
-    inner->setContentsMargins(12, 8, 12, 8);
+    auto *outer = new QVBoxLayout(bubble);
+    outer->setContentsMargins(12, 8, 12, 8);
+    outer->setSpacing(6);
+    auto *inner = new QHBoxLayout();
+    inner->setContentsMargins(0, 0, 0, 0);
+    outer->addLayout(inner);
     ChatText *view = text(typed, false, "user");
     view->pictures = pictures;
     view->pictureColor = QColor(m_dark ? "#8cc4ff" : "#1a56db");
@@ -3375,13 +3349,14 @@ void ChatView::addUserBubble(const QString &typed, const QStringList &pictures, 
     copyBtn->setCursor(Qt::PointingHandCursor);
     copyBtn->setFocusPolicy(Qt::NoFocus);
     copyBtn->setFixedSize(22, 22);
+    copyBtn->setProperty("copyText", typed);
     const QByteArray iconColor = m_dark ? QByteArrayLiteral("#dbe4f5") : QByteArrayLiteral("#3b5280");
     const QIcon copyIcon(lineIcon(QByteArrayLiteral("<rect x='7' y='7' width='9' height='9' rx='1.5'/><path d='M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-6A1.5 1.5 0 0 0 4 5.5v6A1.5 1.5 0 0 0 5.5 13H7'/>"), iconColor, 14));
     const QIcon copiedIcon(lineIcon(QByteArrayLiteral("<path d='M4.5 10.5l3.5 3.5 7.5-8'/>"), iconColor, 14));
     copyBtn->setIcon(copyIcon);
     copyBtn->setIconSize(QSize(14, 14));
-    connect(copyBtn, &QToolButton::clicked, copyBtn, [copyBtn, typed, copyIcon, copiedIcon] {
-        QApplication::clipboard()->setText(typed);
+    connect(copyBtn, &QToolButton::clicked, copyBtn, [copyBtn, copyIcon, copiedIcon] {
+        QApplication::clipboard()->setText(copyBtn->property("copyText").toString());
         copyBtn->setIcon(copiedIcon);
         copyBtn->setToolTip(QStringLiteral("Copied"));
         QTimer::singleShot(1500, copyBtn, [copyBtn, copyIcon] {
@@ -3406,6 +3381,7 @@ void ChatView::addUserBubble(const QString &typed, const QStringList &pictures, 
     }
     m_exchanges.append({typed, {}, {}, row});
     m_talkTimer.start();
+    return bubble;
 }
 
 void ChatView::addItem(const QJsonObject &item) {
@@ -3628,88 +3604,205 @@ QList<int> ChatView::pastesToCompact() const {
     return out;
 }
 
-void ChatView::refreshPasteBar() {
-    if (!m_pasteBar) return;
-    const bool offer = !m_shellMode && !m_state.value("compactModels").toArray().isEmpty() && !lengthyPastesInBox().isEmpty();
-    m_pasteBar->setVisible(offer);
-    labelPaste();
+void ChatView::updateCompactionLabel() {
+    if (!m_compacting || !m_pendingCompact.statusLabel) return;
+    const qint64 secs = (QDateTime::currentMSecsSinceEpoch() - m_pendingCompact.startedMs) / 1000;
+    m_pendingCompact.statusLabel->setText(QStringLiteral("Compacting pasted text… %1 s").arg(secs));
 }
 
-void ChatView::labelPaste() {
-    if (!m_pasteCheck) return;
-    QString label = QStringLiteral("Compact pasted text on send");
-    const QList<int> lengthy = lengthyPastesInBox();
-    if (!lengthy.isEmpty()) label += QStringLiteral(" (+%1 lines)").arg(pastedExtraLines(m_pastes.at(lengthy.first()).text));
-    if (m_compacting) label = QStringLiteral("Compacting… %1 s").arg((QDateTime::currentMSecsSinceEpoch() - m_compactStartedMs) / 1000);
-    m_pasteCheck->setText(label);
-    m_pasteCancel->setVisible(m_compacting);
-    m_pasteCheck->setEnabled(!m_compacting);
-    m_pasteModel->setEnabled(!m_compacting);
-}
-
-// On send: each long paste in the box is compacted, one request at a time. The box is read-only until they are all
-// answered, and then the send runs again with what the compactor kept.
-void ChatView::startCompaction(const QList<int> &pastes) {
+// On send: show the blue user bubble immediately with a compacting status bar, compact each long paste
+// one request at a time, then update the bubble and send the compacted message to the AI provider.
+void ChatView::startCompaction(const QString &typed, const QStringList &images, bool dictated, const QList<int> &pastes) {
     m_compacting = true;
-    m_compactQueue = pastes;
-    m_compactFailures.clear();
-    m_compactStartedMs = QDateTime::currentMSecsSinceEpoch();
-    m_compactText = m_input->toPlainText();
+    m_pendingCompact = {};
+    m_pendingCompact.typed = typed;
+    m_pendingCompact.images = images;
+    m_pendingCompact.dictated = dictated;
+    m_pendingCompact.pastes = m_pastes;
+    m_pendingCompact.queue = pastes;
+    m_pendingCompact.startedMs = QDateTime::currentMSecsSinceEpoch();
+
+    m_recall = -1;
+    m_dictated = false;
+    m_input->clear();
+    m_commands->hide();
+    m_files.clear();
+    m_pastes.clear();
+    m_follow = true;
+
+    flushDelta();
+    m_live = nullptr;
+    m_steps = nullptr;
+    QFrame *bubble = addUserBubble(typed, images, dictated);
+    m_pendingCompact.row = bubble ? bubble->parentWidget() : nullptr;
+    m_pendingCompact.view = bubble ? static_cast<ChatText *>(bubble->findChild<QTextBrowser *>(QStringLiteral("user"))) : nullptr;
+    m_pendingCompact.copyBtn = bubble ? bubble->findChild<QToolButton *>(QStringLiteral("copyUserMessage")) : nullptr;
+
+    if (bubble) {
+        auto *statusRow = new QWidget(bubble);
+        statusRow->setObjectName(QStringLiteral("compactBubbleStatus"));
+        auto *statusLayout = new QHBoxLayout(statusRow);
+        statusLayout->setContentsMargins(0, 4, 0, 0);
+        statusLayout->setSpacing(8);
+        auto *statusLabel = new QLabel(QStringLiteral("Compacting pasted text… 0 s"), statusRow);
+        statusLabel->setStyleSheet(QStringLiteral("color: %1; font-size: 11px;").arg(m_dark ? QStringLiteral("#bfd7ff") : QStringLiteral("#dbe4f5")));
+        statusLayout->addWidget(statusLabel);
+        statusLayout->addStretch();
+
+        const QString btnStyle = QStringLiteral(
+            "QPushButton { color: %1; background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.22); "
+            "border-radius: 4px; padding: 2px 8px; font-size: 11px; }"
+            "QPushButton:hover { background: rgba(255,255,255,0.22); }")
+            .arg(m_dark ? QStringLiteral("#e8f0ff") : QStringLiteral("#ffffff"));
+
+        auto *skipBtn = new QPushButton(QStringLiteral("Send raw"), statusRow);
+        skipBtn->setObjectName(QStringLiteral("skipCompact"));
+        skipBtn->setCursor(Qt::PointingHandCursor);
+        skipBtn->setStyleSheet(btnStyle);
+        connect(skipBtn, &QPushButton::clicked, this, [this] { finishCompaction(true); });
+        statusLayout->addWidget(skipBtn);
+
+        auto *cancelBtn = new QPushButton(QStringLiteral("Cancel"), statusRow);
+        cancelBtn->setObjectName(QStringLiteral("cancelCompact"));
+        cancelBtn->setCursor(Qt::PointingHandCursor);
+        cancelBtn->setStyleSheet(btnStyle);
+        connect(cancelBtn, &QPushButton::clicked, this, [this] { cancelCompaction(true); });
+        statusLayout->addWidget(cancelBtn);
+
+        if (auto *outer = qobject_cast<QVBoxLayout *>(bubble->layout())) outer->addWidget(statusRow);
+        statusRow->show();
+        m_pendingCompact.statusRow = statusRow;
+        m_pendingCompact.statusLabel = statusLabel;
+    }
+
     m_compactClock.start();
-    m_input->setReadOnly(true);
     nextCompaction();
 }
 
 void ChatView::nextCompaction() {
-    while (!m_compactQueue.isEmpty()) {
-        m_compactIndex = m_compactQueue.takeFirst();
-        if (m_compactIndex < 0 || m_compactIndex >= m_pastes.size()) continue; // no longer in the box
-        PastedText &paste = m_pastes[m_compactIndex];
+    while (!m_pendingCompact.queue.isEmpty()) {
+        m_pendingCompact.currentIndex = m_pendingCompact.queue.takeFirst();
+        if (m_pendingCompact.currentIndex < 0 || m_pendingCompact.currentIndex >= m_pendingCompact.pastes.size()) continue;
+        PastedText &paste = m_pendingCompact.pastes[m_pendingCompact.currentIndex];
         paste.compactTried = true;
         ++m_compactId; // an answer to an earlier request is not wanted
         m_compactWait.start();
-        labelPaste();
-        send({{"type", "compact"}, {"id", m_compactId}, {"text", paste.text}, {"model", m_pasteModel->currentData().toString()}});
+        updateCompactionLabel();
+        send({{"type", "compact"}, {"id", m_compactId}, {"text", paste.text}, {"model", m_compactModel}});
         return;
     }
-    finishCompaction();
+    finishCompaction(false);
 }
 
 // The answer for the paste asked about: kept, or why not. The next one follows.
 void ChatView::finishOne(const QString &kept, const QString &error) {
     m_compactWait.stop();
-    if (m_compactIndex < 0 || m_compactIndex >= m_pastes.size()) return nextCompaction();
-    PastedText &paste = m_pastes[m_compactIndex];
+    if (m_pendingCompact.currentIndex < 0 || m_pendingCompact.currentIndex >= m_pendingCompact.pastes.size()) return nextCompaction();
+    PastedText &paste = m_pendingCompact.pastes[m_pendingCompact.currentIndex];
     if (!kept.isEmpty()) paste.compacted = kept;
-    else m_compactFailures << (error.isEmpty() ? QStringLiteral("the model gave no answer") : error);
+    else m_pendingCompact.failures << (error.isEmpty() ? QStringLiteral("the model gave no answer") : error);
     nextCompaction();
 }
 
-void ChatView::finishCompaction() {
+void ChatView::finishCompaction(bool skipRemaining) {
+    if (!m_compacting) return;
     m_compacting = false;
+    ++m_compactId; // ignore any in-flight compact answer if skipped
     m_compactWait.stop();
     m_compactClock.stop();
-    m_input->setReadOnly(false);
-    labelPaste();
-    submit(); // every long paste has been asked: this sends, with what the compactor kept
+
+    PendingCompaction done = std::exchange(m_pendingCompact, {});
+    if (done.statusRow) {
+        done.statusRow->hide();
+        done.statusRow->deleteLater();
+    }
+
+    // Expand pastes using compacted text (unless skipped)
+    QString finalText;
+    qsizetype pos = 0;
+    for (auto it = pasteTag().globalMatch(done.typed); it.hasNext();) {
+        const auto match = it.next();
+        const int idx = match.captured(1).toInt() - 1;
+        if (idx < 0 || idx >= done.pastes.size()) continue;
+        const PastedText &p = done.pastes.at(idx);
+        const QString replacement = (!skipRemaining && !p.compacted.isEmpty()) ? p.compacted : p.sent;
+        finalText += done.typed.mid(pos, match.capturedStart() - pos) + replacement;
+        pos = match.capturedEnd();
+    }
+    finalText += done.typed.mid(pos);
+
+    if (done.view) {
+        done.view->show(finalText, false);
+        done.view->hug();
+    }
+    if (done.copyBtn) done.copyBtn->setProperty("copyText", finalText);
+    for (int i = m_exchanges.size() - 1; i >= 0; --i) {
+        if (m_exchanges[i].row == done.row) {
+            m_exchanges[i].message = finalText;
+            break;
+        }
+    }
+
+    if (!skipRemaining && !done.failures.isEmpty()) {
+        auto *note = new QLabel(QStringLiteral("Not compacted (%1). Sent the whole paste.").arg(done.failures.join(QStringLiteral("; "))));
+        note->setObjectName(QStringLiteral("compactFailed"));
+        note->setTextFormat(Qt::PlainText);
+        note->setWordWrap(true);
+        note->setAlignment(Qt::AlignRight);
+        append(note);
+    }
+
+    remember(finalText);
+    QJsonObject message{{"type", "send"}, {"text", finalText}, {"images", QJsonArray::fromStringList(done.images)}};
+    if (done.dictated) message.insert("voice", true);
+
+    const bool connected = m_socket && m_socket->state() == QLocalSocket::ConnectedState;
+    if (connected) {
+        m_pendingUsers.append({finalText, done.images, done.dictated});
+        if (!m_newSession.isEmpty() && !m_newAcknowledged) m_heldSends << message;
+        else send(message);
+    } else {
+        auto *note = new QLabel(QStringLiteral("Not sent: the chat is not connected to the agent."));
+        note->setObjectName(QStringLiteral("notSent"));
+        note->setTextFormat(Qt::PlainText);
+        note->setWordWrap(true);
+        note->setAlignment(Qt::AlignRight);
+        append(note);
+        m_talkTimer.start();
+    }
 }
 
-// Cancel: nothing is sent and the box is as it was. The paste being asked about is asked again on the next send.
-void ChatView::cancelCompaction() {
+// Cancel: nothing is sent; remove the pending blue bubble and optionally restore the draft to the composer.
+void ChatView::cancelCompaction(bool restoreDraft) {
     if (!m_compacting) return;
-    for (PastedText &paste : m_pastes) { // the pastes went out as they were, or are asked about again
-        paste.compacted.clear();
-        paste.compactTried = false;
-    }
     m_compacting = false;
-    m_compactQueue.clear();
-    m_compactFailures.clear();
-    m_compactIndex = -1;
     ++m_compactId; // a late answer is ignored
     m_compactWait.stop();
     m_compactClock.stop();
-    m_input->setReadOnly(false);
-    labelPaste();
+
+    PendingCompaction cancelled = std::exchange(m_pendingCompact, {});
+    if (cancelled.row) {
+        for (int i = m_exchanges.size() - 1; i >= 0; --i) {
+            if (m_exchanges[i].row == cancelled.row) {
+                m_exchanges.removeAt(i);
+                break;
+            }
+        }
+        cancelled.row->hide();
+        cancelled.row->deleteLater();
+    }
+    if (restoreDraft && m_input->toPlainText().trimmed().isEmpty()) {
+        for (PastedText &p : cancelled.pastes) {
+            p.compacted.clear();
+            p.compactTried = false;
+        }
+        m_pastes = cancelled.pastes;
+        m_files = cancelled.images;
+        m_dictated = cancelled.dictated;
+        m_input->setPlainText(cancelled.typed);
+        m_input->moveCursor(QTextCursor::End);
+        focusInput();
+    }
 }
 
 void ChatView::showCompacted(const QJsonObject &message) {
@@ -3881,6 +3974,29 @@ void ChatView::showOptions() {
         connect(action, &QAction::toggled, this, [this, id = o.value("id").toString()](bool on) {
             send({{"type", "option"}, {"id", id}, {"on", on}});
         });
+    }
+    const QJsonArray cheap = m_state.value("compactModels").toArray();
+    if (!cheap.isEmpty()) {
+        menu->addSeparator();
+        QAction *autoCompact = menu->addAction(QStringLiteral("Compact pasted text on send"));
+        autoCompact->setCheckable(true);
+        autoCompact->setChecked(m_autoCompactPaste);
+        connect(autoCompact, &QAction::toggled, this, [this](bool on) { m_autoCompactPaste = on; });
+
+        QMenu *models = menu->addMenu(QStringLiteral("Compact model"));
+        MenuStyle::apply(models, m_dark);
+        for (const QJsonValue &v : cheap) {
+            const QJsonObject m = v.toObject();
+            const QString id = m.value("id").toString();
+            const QString label = m.value("label").toString().replace(QLatin1Char('&'), QStringLiteral("&&"));
+            QAction *act = models->addAction(label);
+            act->setCheckable(true);
+            act->setChecked(id == m_compactModel);
+            connect(act, &QAction::triggered, this, [this, id] {
+                m_compactModel = id;
+                m_pastePicked = true;
+            });
+        }
     }
     menu->addSeparator();
     connect(menu->addAction(QStringLiteral("Add option…")), &QAction::triggered, this, [this] { askForOption(); });

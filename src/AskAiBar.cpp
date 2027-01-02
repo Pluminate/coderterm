@@ -20,8 +20,9 @@ AskAiBar::AskAiBar(TerminalView *view, QWidget *parent)
     auto *topRow = new QHBoxLayout();
     topRow->setSpacing(10);
 
-    auto *sparkle = new QLabel(QStringLiteral("✨"), this);
-    sparkle->setStyleSheet(QStringLiteral("font-size: 14px;"));
+    auto *sparkle = new QLabel(this);
+    sparkle->setPixmap(MenuStyle::makeIcon(MenuIcons::kSparkle, true, "#f59e0b").pixmap(16, 16));
+    sparkle->setFixedSize(16, 16);
     topRow->addWidget(sparkle);
 
     m_input = new QLineEdit(this);
@@ -32,7 +33,8 @@ AskAiBar::AskAiBar(TerminalView *view, QWidget *parent)
 
     m_closeBtn = new QToolButton(this);
     m_closeBtn->setObjectName(QStringLiteral("aiCloseBtn"));
-    m_closeBtn->setText(QStringLiteral("×"));
+    m_closeBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kClose, MenuStyle::isDark(this), MenuStyle::isDark(this) ? "#94a3b8" : "#64748b"));
+    m_closeBtn->setIconSize(QSize(12, 12));
     m_closeBtn->setFixedSize(26, 26);
     m_closeBtn->setCursor(Qt::PointingHandCursor);
     m_closeBtn->setToolTip(QStringLiteral("Close (Escape)"));
@@ -76,7 +78,9 @@ AskAiBar::AskAiBar(TerminalView *view, QWidget *parent)
     });
     actionRow->addWidget(m_pasteBtn);
 
-    m_runBtn = new QPushButton(QStringLiteral("▶ Run"), m_suggestionBox);
+    m_runBtn = new QPushButton(QStringLiteral("Run"), m_suggestionBox);
+    m_runBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kPlayFilled, true, "#ffffff"));
+    m_runBtn->setIconSize(QSize(12, 12));
     m_runBtn->setStyleSheet(QStringLiteral("background-color: #16a34a; color: #ffffff;"));
     connect(m_runBtn, &QPushButton::clicked, this, [this] {
         if (m_view && !m_currentCmd.isEmpty()) {

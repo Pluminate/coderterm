@@ -25,47 +25,6 @@
 #include "DiffViewerDialog.h"
 #include "MenuStyle.h"
 
-namespace {
-
-QIcon createTerminalConsoleIcon() {
-    auto makePix = [](const QColor &color) {
-        QPixmap pix(48, 48);
-        pix.fill(Qt::transparent);
-        QPainter p(&pix);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        p.scale(2.0, 2.0); // 24x24 logical viewport
-
-        // Window border
-        p.setPen(QPen(color, 1.8));
-        p.setBrush(Qt::NoBrush);
-        p.drawRoundedRect(QRectF(2.5, 3.5, 19, 17), 2.5, 2.5);
-
-        // Header divider line
-        p.drawLine(QPointF(2.5, 8.5), QPointF(21.5, 8.5));
-
-        // Prompt '>'
-        QPainterPath prompt;
-        prompt.moveTo(6.0, 11.5);
-        prompt.lineTo(9.5, 14.0);
-        prompt.lineTo(6.0, 16.5);
-        p.setPen(QPen(color, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.drawPath(prompt);
-
-        // Cursor '_'
-        p.drawLine(QPointF(11.5, 16.5), QPointF(16.5, 16.5));
-        p.end();
-        return pix;
-    };
-
-    QIcon icon;
-    icon.addPixmap(makePix(QColor(0x94, 0xa3, 0xb8)), QIcon::Normal);
-    icon.addPixmap(makePix(QColor(0x38, 0xbd, 0xf8)), QIcon::Active);
-    icon.addPixmap(makePix(QColor(0x38, 0xbd, 0xf8)), QIcon::Selected);
-    return icon;
-}
-
-} // namespace
-
 PaneHeader::PaneHeader(TerminalView *view, QWidget *parent)
     : QFrame(parent), m_view(view) {
     setObjectName(QStringLiteral("paneHeader"));
@@ -76,17 +35,23 @@ PaneHeader::PaneHeader(TerminalView *view, QWidget *parent)
     layout->setContentsMargins(8, 2, 8, 2);
     layout->setSpacing(8);
 
-    m_grip = new QLabel(QStringLiteral("⠿"), this);
+    m_grip = new QLabel(this);
+    m_grip->setPixmap(MenuStyle::makeIcon(MenuIcons::kGrip, true, "#777777").pixmap(14, 14));
+    m_grip->setFixedSize(14, 14);
     m_grip->setCursor(Qt::OpenHandCursor);
     m_grip->setToolTip(QStringLiteral("Drag to move this pane"));
-    m_grip->setStyleSheet(QStringLiteral("color: #777777; font-size: 13px;"));
     m_grip->setVisible(false);
     layout->addWidget(m_grip);
+
+    auto *folderIcon = new QLabel(this);
+    folderIcon->setPixmap(MenuStyle::makeIcon(MenuIcons::kFinder, true, "#aaaaaa").pixmap(14, 14));
+    folderIcon->setFixedSize(14, 14);
+    layout->addWidget(folderIcon);
 
     m_folderLabel = new QLabel(this);
     m_folderLabel->setCursor(Qt::PointingHandCursor);
     m_folderLabel->setStyleSheet(QStringLiteral("color: #aaaaaa; font-size: 11px; font-weight: 500;"));
-    m_folderLabel->setText(QStringLiteral("📁 ..."));
+    m_folderLabel->setText(QStringLiteral("..."));
     layout->addWidget(m_folderLabel);
 
     m_pluminateBtn = new QToolButton(this);
@@ -103,6 +68,9 @@ PaneHeader::PaneHeader(TerminalView *view, QWidget *parent)
     layout->addWidget(m_pluminateBtn);
 
     m_branchBtn = new QToolButton(this);
+    m_branchBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_branchBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kGit, true, "#2ecc71"));
+    m_branchBtn->setIconSize(QSize(13, 13));
     m_branchBtn->setCursor(Qt::PointingHandCursor);
     m_branchBtn->setAutoRaise(true);
     m_branchBtn->setStyleSheet(QStringLiteral(
@@ -139,20 +107,21 @@ PaneHeader::PaneHeader(TerminalView *view, QWidget *parent)
     connect(m_titleEdit, &QLineEdit::editingFinished, this, &PaneHeader::commitTitleEdit);
 
     m_aiBtn = new QToolButton(this);
-    m_aiBtn->setText(QStringLiteral("✨"));
+    m_aiBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kSparkle, true, "#888888"));
+    m_aiBtn->setIconSize(QSize(14, 14));
     m_aiBtn->setToolTip(QStringLiteral("Ask AI (Cmd+G)"));
     m_aiBtn->setAutoRaise(true);
     m_aiBtn->setCursor(Qt::PointingHandCursor);
     m_aiBtn->setStyleSheet(QStringLiteral(
-        "QToolButton { color: #888888; font-size: 12px; border: none; padding: 2px 4px; }"
-        "QToolButton:hover { color: #f1c40f; background-color: #1a1a1a; border-radius: 3px; }"
+        "QToolButton { border: none; padding: 2px 4px; }"
+        "QToolButton:hover { background-color: #1a1a1a; border-radius: 3px; }"
     ));
     connect(m_aiBtn, &QToolButton::clicked, this, &PaneHeader::aiRequested);
     layout->addWidget(m_aiBtn);
 
     m_taskBtn = new QToolButton(this);
-    m_taskBtn->setIcon(createTerminalConsoleIcon());
-    m_taskBtn->setIconSize(QSize(18, 18));
+    m_taskBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kTerminal, true, "#94a3b8"));
+    m_taskBtn->setIconSize(QSize(16, 16));
     m_taskBtn->setToolTip(QStringLiteral("Run Background Task (Cmd+B)"));
     m_taskBtn->setAutoRaise(true);
     m_taskBtn->setCursor(Qt::PointingHandCursor);
@@ -164,6 +133,8 @@ PaneHeader::PaneHeader(TerminalView *view, QWidget *parent)
     layout->addWidget(m_taskBtn);
 
     m_taskIndicatorBtn = new QToolButton(this);
+    m_taskIndicatorBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_taskIndicatorBtn->setIconSize(QSize(11, 11));
     m_taskIndicatorBtn->setAutoRaise(true);
     m_taskIndicatorBtn->setCursor(Qt::PointingHandCursor);
     m_taskIndicatorBtn->setVisible(false);
@@ -177,13 +148,14 @@ PaneHeader::PaneHeader(TerminalView *view, QWidget *parent)
     });
 
     m_runBtn = new QToolButton(this);
-    m_runBtn->setText(QStringLiteral("▶"));
+    m_runBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kPlayFilled, true, "#2ecc71"));
+    m_runBtn->setIconSize(QSize(13, 13));
     m_runBtn->setToolTip(QStringLiteral("Run in background · Right-click for options"));
     m_runBtn->setAutoRaise(true);
     m_runBtn->setCursor(Qt::PointingHandCursor);
     m_runBtn->setStyleSheet(QStringLiteral(
-        "QToolButton { color: #2ecc71; font-size: 13px; font-weight: bold; border: none; padding: 2px 4px; }"
-        "QToolButton:hover { color: #4ade80; background-color: #1a1a1a; border-radius: 3px; }"
+        "QToolButton { border: none; padding: 2px 4px; }"
+        "QToolButton:hover { background-color: #1a1a1a; border-radius: 3px; }"
     ));
     connect(m_runBtn, &QToolButton::clicked, this, &PaneHeader::runRequested);
     m_runBtn->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -235,7 +207,8 @@ void PaneHeader::setTaskStatus(bool running, const QString &command, int exitCod
     const QString shortCmd = command.length() > 25 ? (command.left(22) + QStringLiteral("…")) : command;
 
     if (running) {
-        m_taskIndicatorBtn->setText(QStringLiteral("● %1").arg(shortCmd));
+        m_taskIndicatorBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kDot, true, "#f59e0b"));
+        m_taskIndicatorBtn->setText(shortCmd);
         m_taskIndicatorBtn->setToolTip(QStringLiteral("Running: %1\nClick to view output").arg(command));
         m_taskIndicatorBtn->setStyleSheet(QStringLiteral(
             "QToolButton { color: #f59e0b; font-size: 11px; font-weight: 600; padding: 1px 6px; background-color: #271c08; border: 1px solid #78350f; border-radius: 3px; }"
@@ -244,14 +217,16 @@ void PaneHeader::setTaskStatus(bool running, const QString &command, int exitCod
         m_taskIndicatorBtn->setVisible(true);
     } else {
         if (exitCode == 0) {
-            m_taskIndicatorBtn->setText(QStringLiteral("✓ %1").arg(shortCmd));
+            m_taskIndicatorBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kCheck, true, "#22c55e"));
+            m_taskIndicatorBtn->setText(shortCmd);
             m_taskIndicatorBtn->setToolTip(QStringLiteral("Finished successfully: %1\nClick to view output").arg(command));
             m_taskIndicatorBtn->setStyleSheet(QStringLiteral(
                 "QToolButton { color: #22c55e; font-size: 11px; font-weight: 600; padding: 1px 6px; background-color: #0d2b1a; border: 1px solid #166534; border-radius: 3px; }"
                 "QToolButton:hover { background-color: #143d26; color: #4ade80; }"
             ));
         } else {
-            m_taskIndicatorBtn->setText(QStringLiteral("✗ %1 (%2)").arg(shortCmd).arg(exitCode));
+            m_taskIndicatorBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kClose, true, "#ef4444"));
+            m_taskIndicatorBtn->setText(QStringLiteral("%1 (%2)").arg(shortCmd).arg(exitCode));
             m_taskIndicatorBtn->setToolTip(QStringLiteral("Failed with exit code %1: %2\nClick to view output").arg(exitCode).arg(command));
             m_taskIndicatorBtn->setStyleSheet(QStringLiteral(
                 "QToolButton { color: #ef4444; font-size: 11px; font-weight: 600; padding: 1px 6px; background-color: #2b0d0d; border: 1px solid #991b1b; border-radius: 3px; }"
@@ -479,7 +454,7 @@ void PaneHeader::updateStatus() {
     if (!m_autoTitle.isEmpty() && !m_view->hasForegroundProcess()) m_autoTitle.clear();
 
     const QString folderName = QDir(cwd).dirName();
-    m_folderLabel->setText(QStringLiteral("📁 %1").arg(folderName.isEmpty() ? cwd : folderName));
+    m_folderLabel->setText(folderName.isEmpty() ? cwd : folderName);
     m_folderLabel->setToolTip(cwd);
     refreshTitle();
 
@@ -496,11 +471,12 @@ void PaneHeader::updateStatus() {
                 const QString branch = obj.value(QStringLiteral("branch")).toString();
                 self->m_lastBranch = branch;
                 if (!branch.isEmpty()) {
-                    self->m_branchBtn->setText(QStringLiteral("⎇ %1").arg(branch));
+                    self->m_branchBtn->setText(branch);
                     // The native size hint pads far wider than the text, which leaves
                     // a bigger gap before the branch than after the folder name.
                     self->m_branchBtn->ensurePolished();
                     self->m_branchBtn->setFixedWidth(
+                        self->m_branchBtn->iconSize().width() + 4 +
                         self->m_branchBtn->fontMetrics().horizontalAdvance(self->m_branchBtn->text()));
                     self->m_branchBtn->setVisible(true);
                 } else {

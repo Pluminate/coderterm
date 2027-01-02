@@ -59,4 +59,17 @@ extern const char *kWindow;
 extern const char *kAdd;
 extern const char *kRename;
 extern const char *kChevronDown;
+extern const char *kArrowUp;
+extern const char *kArrowDown;
+extern const char *kMinimize;
+extern const char *kMaximize;
+extern const char *kRestore;
+extern const char *kSparkle;
+extern const char *kStop;
+extern const char *kRefresh;
+extern const char *kTerminal;
+extern const char *kGrip;
+extern const char *kPlayFilled;
+extern const char *kCheck;
+extern const char *kDot;
 }  // namespace MenuIcons

@@ -1,6 +1,7 @@
 #include "FilePreview.h"
 
 #include "FileLinks.h"
+#include "MenuStyle.h"
 #include "PluminateLink.h"
 #include "TextFont.h"
 
@@ -239,7 +240,8 @@ FilePreview::FilePreview(bool dark, QWidget *parent) : QWidget(parent), m_dark(d
     m_ide->setObjectName(QStringLiteral("previewIde"));
     m_close = new QToolButton(this);
     m_close->setObjectName(QStringLiteral("previewClose"));
-    m_close->setText(QStringLiteral("✕"));
+    m_close->setIcon(MenuStyle::makeIcon(MenuIcons::kClose, m_dark, "#8b919c"));
+    m_close->setIconSize(QSize(12, 12));
     m_close->setToolTip(QStringLiteral("Close the preview"));
     for (QAbstractButton *b : {static_cast<QAbstractButton *>(m_usages), static_cast<QAbstractButton *>(m_ide),
                                static_cast<QAbstractButton *>(m_close)}) {

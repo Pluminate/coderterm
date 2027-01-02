@@ -112,7 +112,7 @@ private:
     void dismiss(const QString &id, const QString &title, bool open); // closed, or removed from history
     bool clickCross(QMouseEvent *e);
     void addItem(const QJsonObject &item);
-    void addUserBubble(const QString &typed, const QStringList &pictures, bool voice);
+    QFrame *addUserBubble(const QString &typed, const QStringList &pictures, bool voice);
     void addDelta(const QString &text);
     void flushDelta();
     void showConversation();
@@ -126,13 +126,12 @@ private:
     void previewPaste(int number);
     QList<int> lengthyPastesInBox() const;          // the long pastes whose tags are in the box
     QList<int> pastesToCompact() const;             // those not yet asked about
-    void refreshPasteBar();                         // shown while a long paste is in the box
-    void labelPaste();
-    void startCompaction(const QList<int> &pastes); // on send: the box is held until each one is answered
+    void updateCompactionLabel();
+    void startCompaction(const QString &typed, const QStringList &images, bool dictated, const QList<int> &pastes);
     void nextCompaction();
     void finishOne(const QString &kept, const QString &error);
-    void finishCompaction();
-    void cancelCompaction();                        // stops the wait; nothing is sent, the box is as it was
+    void finishCompaction(bool skipRemaining = false);
+    void cancelCompaction(bool restoreDraft = false);
     void showCompacted(const QJsonObject &message);
     bool previewImage(const QString &path);
     void readRepo();
@@ -257,19 +256,13 @@ private:
     QLabel *m_shellBadge = nullptr;
     bool m_shellMode = false;
     ChatInput *m_input = nullptr;
-    QWidget *m_pasteBar = nullptr;
-    QCheckBox *m_pasteCheck = nullptr;
-    ComboBox *m_pasteModel = nullptr;
-    QPushButton *m_pasteCancel = nullptr;
-    bool m_pastePicked = false; // a model was chosen here
-    bool m_compacting = false;  // a send is waiting for the compactor; the box is read-only meanwhile
-    QList<int> m_compactQueue;  // paste numbers still to be compacted for that send
-    int m_compactIndex = -1;    // the one asked about now
-    int m_compactId = 0;        // its request id; an answer with another id is ignored
-    QStringList m_compactFailures;
-    qint64 m_compactStartedMs = 0;
-    QTimer m_compactWait;       // how long one request may take before it is given up
-    QTimer m_compactClock;      // redraws the elapsed time
+    bool m_autoCompactPaste = true; // compact long pasted text on send, shown on the sent bubble
+    QString m_compactModel;         // chosen compactor model id
+    bool m_pastePicked = false;     // a compactor model was explicitly chosen in Options
+    bool m_compacting = false;      // a sent bubble is waiting for the compactor before sending to the provider
+    int m_compactId = 0;            // current compact request id; an answer with another id is ignored
+    QTimer m_compactWait;           // how long one request may take before it is given up
+    QTimer m_compactClock;          // redraws the elapsed time on the bubble
     QStringList m_sent;           // what the arrows go through, oldest first
     int m_recall = -1;            // how far back in what was sent; -1 when not looking
     QString m_recalled, m_draft;  // what was put in the box, and what it replaced
@@ -320,7 +313,22 @@ private:
     QHash<QString, Draft> m_drafts;   // what the box held per session: it stays with the session it was typed in
     QString m_draftKey;               // the session whose draft is in the box; "" is the chat not named yet
     bool m_draftKeyKnown = false;     // false until the first session is shown
-    QString m_compactText;            // the box's text when a compaction began: any other change cancels it
+    struct PendingCompaction {
+        QString typed;            // text with [Image #N] resolved, [Pasted text #N] intact
+        QStringList images;
+        bool dictated = false;
+        QList<PastedText> pastes;
+        QList<int> queue;
+        int currentIndex = -1;
+        QStringList failures;
+        qint64 startedMs = 0;
+        QPointer<QWidget> row;
+        QPointer<ChatText> view;
+        QPointer<QToolButton> copyBtn;
+        QPointer<QWidget> statusRow;
+        QPointer<QLabel> statusLabel;
+    };
+    PendingCompaction m_pendingCompact;
     void switchDraft(const QString &key);
     void applyDraft(const Draft &draft);
     Draft mergeDrafts(const Draft &first, const Draft &second) const;

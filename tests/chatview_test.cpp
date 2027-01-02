@@ -146,31 +146,29 @@ private slots:
         chat.resize(900, 600);
         chat.show();
         chat.receive(compactState());
-        auto *box = chat.findChild<QCheckBox *>(QStringLiteral("compactPaste"));
         auto *input = chat.findChild<QPlainTextEdit *>();
-        QVERIFY(box && input);
+        QVERIFY(input);
         const QString body = longPaste();
         QApplication::clipboard()->setText(body);
         input->paste();
-        QVERIFY(box->isVisible() && !box->isChecked());
         QVERIFY(written(program).isEmpty()); // nothing is asked for until it is sent
 
-        box->click(); // ticked: still nothing leaves until send
-        QVERIFY(written(program).isEmpty());
         QTest::keyClick(input, Qt::Key_Return);
         const auto asked = written(program);
         QCOMPARE(asked.size(), 1);
         QCOMPARE(asked.first().value("type").toString(), QStringLiteral("compact"));
         QCOMPARE(asked.first().value("text").toString(), body);
-        QVERIFY(input->isReadOnly()); // held while the compactor works
+        QVERIFY(input->toPlainText().isEmpty()); // composer cleared immediately; compaction lives on the blue bubble
+        QVERIFY(chat.findChild<QWidget *>(QStringLiteral("compactBubbleStatus")));
+        QCOMPARE(chat.findChildren<QTextBrowser *>(QStringLiteral("user")).size(), 1);
 
         chat.receive({{"type", "compacted"}, {"id", asked.first().value("id")}, {"text", "at frame 0"}});
         const auto sent = written(program);
         QCOMPARE(sendsIn(sent), 1);
         QCOMPARE(sent.last().value("text").toString(), QStringLiteral("at frame 0"));
-        QVERIFY(!input->isReadOnly());
-        QVERIFY(input->toPlainText().isEmpty());
-        QCOMPARE(chat.findChildren<QTextBrowser *>(QStringLiteral("user")).size(), 1); // one bubble, not two
+        const auto users = chat.findChildren<QTextBrowser *>(QStringLiteral("user"));
+        QCOMPARE(users.size(), 1); // one bubble, updated in place
+        QCOMPARE(users.first()->toPlainText(), QStringLiteral("at frame 0"));
     }
 
     void aFailedCompactionSendsTheWholePasteWithANote() {
@@ -182,13 +180,11 @@ private slots:
         chat.resize(900, 600);
         chat.show();
         chat.receive(compactState());
-        auto *box = chat.findChild<QCheckBox *>(QStringLiteral("compactPaste"));
         auto *input = chat.findChild<QPlainTextEdit *>();
-        QVERIFY(box && input);
+        QVERIFY(input);
         const QString body = longPaste();
         QApplication::clipboard()->setText(body);
         input->paste();
-        box->click();
         QTest::keyClick(input, Qt::Key_Return);
         const auto asked = written(program);
         QCOMPARE(asked.size(), 1);
@@ -209,20 +205,17 @@ private slots:
         chat.resize(900, 600);
         chat.show();
         chat.receive(compactState());
-        auto *box = chat.findChild<QCheckBox *>(QStringLiteral("compactPaste"));
         auto *input = chat.findChild<QPlainTextEdit *>();
-        auto *cancel = chat.findChild<QPushButton *>(QStringLiteral("cancelCompact"));
-        QVERIFY(box && input && cancel);
+        QVERIFY(input);
         QApplication::clipboard()->setText(longPaste());
         input->paste();
-        box->click();
         QTest::keyClick(input, Qt::Key_Return);
         const auto asked = written(program);
         QCOMPARE(asked.size(), 1);
-        QVERIFY(cancel->isVisible());
+        auto *cancel = chat.findChild<QPushButton *>(QStringLiteral("cancelCompact"));
+        QVERIFY(cancel && !cancel->isHidden());
 
         cancel->click();
-        QVERIFY(!input->isReadOnly());
         QVERIFY(input->toPlainText().contains(QStringLiteral("[Pasted text #1")));
         QCOMPARE(sendsIn(written(program)), 0);
 
@@ -249,29 +242,20 @@ private slots:
                                   QJsonObject{{"id", "b"}, {"title", "second"}, {"open", true}}};
         chat.receive(compactState());
         chat.receive({{"type", "state"}, {"session", "a"}, {"title", "first"}, {"sessions", sessions}});
-        auto *box = chat.findChild<QCheckBox *>(QStringLiteral("compactPaste"));
         auto *list = chat.findChild<QListWidget *>(QStringLiteral("sessions"));
         auto *input = chat.findChild<QPlainTextEdit *>();
-        QVERIFY(box && list && input);
+        QVERIFY(list && input);
         const QString body = longPaste();
         QApplication::clipboard()->setText(body);
         input->paste();
-        box->click();
         QTest::keyClick(input, Qt::Key_Return);
         QCOMPARE(written(program).size(), 1); // the compaction is asked for
 
         QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, list->visualItemRect(list->item(1)).center());
-        QVERIFY(!input->isReadOnly());
         QCOMPARE(sendsIn(written(program)), 0);
         chat.receive({{"type", "state"}, {"session", "b"}, {"title", "second"}, {"sessions", sessions}});
         chat.receive({{"type", "state"}, {"session", "a"}, {"title", "first"}, {"sessions", sessions}});
-        QVERIFY(input->toPlainText().contains(QStringLiteral("[Pasted text #1"))); // back in a, with its paste
-
-        box->click(); // untick: the whole paste goes
-        QTest::keyClick(input, Qt::Key_Return);
-        const auto sent = written(program);
-        QCOMPARE(sendsIn(sent), 1);
-        QCOMPARE(sent.last().value("text").toString(), body);
+        QCOMPARE(sendsIn(written(program)), 0);
     }
 
     void textTypedInANewChatSurvivesTheHostNamingIt() {
@@ -2255,17 +2239,14 @@ private slots:
         chat.resize(900, 600);
         chat.show();
         chat.receive(compactState());
-        auto *box = chat.findChild<QCheckBox *>(QStringLiteral("compactPaste"));
         auto *input = chat.findChild<QPlainTextEdit *>();
-        auto *cancel = chat.findChild<QPushButton *>(QStringLiteral("cancelCompact"));
-        QVERIFY(box && input && cancel);
+        QVERIFY(input);
         const QString first = longPaste();
         const QString second = QStringLiteral("second paste line\n").repeated(40);
         QApplication::clipboard()->setText(first);
         input->paste();
         QApplication::clipboard()->setText(second);
         input->paste();
-        box->click();
         QTest::keyClick(input, Qt::Key_Return);
         const auto asked = written(program);
         QCOMPARE(asked.size(), 1);
@@ -2275,10 +2256,9 @@ private slots:
         QCOMPARE(second_ask.size(), 1);
         QCOMPARE(second_ask.first().value("text").toString(), second);
 
-        cancel->click();
-        QCOMPARE(sendsIn(written(program)), 0);
-        box->click(); // untick: everything goes
-        QTest::keyClick(input, Qt::Key_Return);
+        auto *skip = chat.findChild<QPushButton *>(QStringLiteral("skipCompact"));
+        QVERIFY(skip && !skip->isHidden());
+        skip->click();
         const auto sent = written(program);
         QCOMPARE(sendsIn(sent), 1);
         QCOMPARE(sent.last().value("text").toString(), first + QStringLiteral(" ") + second);
@@ -2293,21 +2273,21 @@ private slots:
         chat.resize(900, 600);
         chat.show();
         chat.receive(compactState());
-        auto *box = chat.findChild<QCheckBox *>(QStringLiteral("compactPaste"));
         auto *input = chat.findChild<QPlainTextEdit *>();
-        QVERIFY(box && input);
+        QVERIFY(input);
         QApplication::clipboard()->setText(longPaste());
         input->paste();
-        box->click();
         QTest::keyClick(input, Qt::Key_Return);
         const auto asked = written(program);
         QCOMPARE(asked.size(), 1);
 
-        input->setPlainText(QStringLiteral("something else")); // changed in a way the user did not type
-        QVERIFY(!input->isReadOnly());
+        // Composer is free while the blue bubble compacts
+        input->setPlainText(QStringLiteral("next message"));
         chat.receive({{"type", "compacted"}, {"id", asked.first().value("id")}, {"text", "kept"}});
-        QCOMPARE(sendsIn(written(program)), 0);
-        QCOMPARE(input->toPlainText(), QStringLiteral("something else"));
+        const auto sent = written(program);
+        QCOMPARE(sendsIn(sent), 1);
+        QCOMPARE(sent.last().value("text").toString(), QStringLiteral("kept"));
+        QCOMPARE(input->toPlainText(), QStringLiteral("next message"));
     }
 
     void chatNamedFromTheBlankOneKeepsWhatWasTyped() {

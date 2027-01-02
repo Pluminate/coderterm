@@ -18,8 +18,9 @@ TaskBar::TaskBar(TerminalView *view, QWidget *parent)
     layout->setContentsMargins(10, 6, 10, 6);
     layout->setSpacing(10);
 
-    auto *badge = new QLabel(QStringLiteral("⚡"), this);
-    badge->setStyleSheet(QStringLiteral("font-size: 14px; color: #38bdf8;"));
+    auto *badge = new QLabel(this);
+    badge->setPixmap(MenuStyle::makeIcon(MenuIcons::kFlash, true, "#38bdf8").pixmap(16, 16));
+    badge->setFixedSize(16, 16);
     layout->addWidget(badge);
 
     m_input = new QLineEdit(this);
@@ -29,7 +30,9 @@ TaskBar::TaskBar(TerminalView *view, QWidget *parent)
     connect(m_input, &QLineEdit::returnPressed, this, &TaskBar::submit);
     layout->addWidget(m_input, 1);
 
-    m_runBtn = new QPushButton(QStringLiteral("▶ Run"), this);
+    m_runBtn = new QPushButton(QStringLiteral("Run"), this);
+    m_runBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kPlayFilled, true, "#ffffff"));
+    m_runBtn->setIconSize(QSize(12, 12));
     m_runBtn->setFixedHeight(30);
     m_runBtn->setCursor(Qt::PointingHandCursor);
     connect(m_runBtn, &QPushButton::clicked, this, &TaskBar::submit);
@@ -37,7 +40,8 @@ TaskBar::TaskBar(TerminalView *view, QWidget *parent)
 
     m_closeBtn = new QToolButton(this);
     m_closeBtn->setObjectName(QStringLiteral("taskCloseBtn"));
-    m_closeBtn->setText(QStringLiteral("×"));
+    m_closeBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kClose, MenuStyle::isDark(this), MenuStyle::isDark(this) ? "#94a3b8" : "#64748b"));
+    m_closeBtn->setIconSize(QSize(12, 12));
     m_closeBtn->setFixedSize(26, 26);
     m_closeBtn->setCursor(Qt::PointingHandCursor);
     m_closeBtn->setToolTip(QStringLiteral("Close (Escape)"));

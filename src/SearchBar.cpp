@@ -24,23 +24,24 @@ SearchBar::SearchBar(TerminalView *view, QWidget *parent)
     layout->addWidget(m_input, 1);
 
     m_prevBtn = new QToolButton(this);
-    m_prevBtn->setText(QStringLiteral("↑"));
+    m_prevBtn->setIconSize(QSize(14, 14));
     m_prevBtn->setToolTip(QStringLiteral("Previous match (Shift+Enter)"));
     connect(m_prevBtn, &QToolButton::clicked, this, &SearchBar::findPrev);
     layout->addWidget(m_prevBtn);
 
     m_nextBtn = new QToolButton(this);
-    m_nextBtn->setText(QStringLiteral("↓"));
+    m_nextBtn->setIconSize(QSize(14, 14));
     m_nextBtn->setToolTip(QStringLiteral("Next match (Enter)"));
     connect(m_nextBtn, &QToolButton::clicked, this, &SearchBar::findNext);
     layout->addWidget(m_nextBtn);
 
     m_closeBtn = new QToolButton(this);
-    m_closeBtn->setText(QStringLiteral("×"));
+    m_closeBtn->setIconSize(QSize(12, 12));
     m_closeBtn->setToolTip(QStringLiteral("Close (Escape)"));
     connect(m_closeBtn, &QToolButton::clicked, this, &SearchBar::closeSearch);
     layout->addWidget(m_closeBtn);
 
+    setDark(MenuStyle::isDark(this));
     setVisible(false);
 }
 
@@ -80,6 +81,10 @@ void SearchBar::keyPressEvent(QKeyEvent *e) {
 }
 
 void SearchBar::setDark(bool dark) {
+    const char *iconColor = dark ? "#888888" : "#64748b";
+    if (m_prevBtn) m_prevBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kArrowUp, dark, iconColor));
+    if (m_nextBtn) m_nextBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kArrowDown, dark, iconColor));
+    if (m_closeBtn) m_closeBtn->setIcon(MenuStyle::makeIcon(MenuIcons::kClose, dark, iconColor));
     setStyleSheet(dark
         ? QStringLiteral(
             "SearchBar { background-color: #111111; border-bottom: 1px solid #222222; padding: 2px 8px; }"

@@ -265,6 +265,8 @@ public:
         m_traceCount->setObjectName(QStringLiteral("traceCount"));
         m_traceOrder = new QToolButton(m_tracePage);
         m_traceOrder->setObjectName(QStringLiteral("traceOrder"));
+        m_traceOrder->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        m_traceOrder->setIconSize(QSize(12, 12));
         m_traceOrder->setCursor(Qt::PointingHandCursor);
         m_traceOrder->setFocusPolicy(Qt::NoFocus);
         bar->addWidget(m_traceCount, 1);
@@ -291,8 +293,20 @@ public:
         static bool newest = true;
         return newest;
     }
+    static QIcon orderArrowIcon(bool down) {
+        const QByteArray svg = down
+            ? QByteArrayLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='#8b919c' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'><path d='M8 3.5V12.5M4 8.5L8 12.5L12 8.5'/></svg>")
+            : QByteArrayLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='#8b919c' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'><path d='M8 12.5V3.5M4 7.5L8 3.5L12 7.5'/></svg>");
+        QSvgRenderer renderer(svg);
+        QPixmap pixmap(36, 36);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        renderer.render(&painter);
+        return QIcon(pixmap);
+    }
     void showOrder() {
-        m_traceOrder->setText(newestFirst() ? QStringLiteral("Newest first  ↓") : QStringLiteral("Oldest first  ↑"));
+        m_traceOrder->setIcon(orderArrowIcon(newestFirst()));
+        m_traceOrder->setText(newestFirst() ? QStringLiteral("Newest first") : QStringLiteral("Oldest first"));
         m_traceOrder->setToolTip(newestFirst() ? QStringLiteral("Show the oldest first") : QStringLiteral("Show the newest first"));
         const qsizetype n = m_activity->count();
         m_traceCount->setText(n == 1 ? QStringLiteral("1 step") : QStringLiteral("%1 steps").arg(n));
