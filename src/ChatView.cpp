@@ -89,7 +89,7 @@ const QRegularExpression &pasteTag() {
 qsizetype pastedExtraLines(const QString &text) { return text.count(QLatin1Char('\n')); }
 
 // A paste this long is offered for compaction when it is sent.
-bool isLengthy(const QString &text) { return text.size() >= 2500 || pastedExtraLines(text) >= 30; }
+bool isLengthy(const QString &text) { return text.size() >= 1000 || pastedExtraLines(text) >= 15; }
 
 // The tags in text, renumbered by offset: the pastes and pictures of a draft follow the ones already there.
 QString renumberTags(const QString &text, const QRegularExpression &tag, qsizetype offset) {
@@ -246,7 +246,11 @@ public:
     // Your own message's bubble is as wide as its text, measured in the font it is drawn in: only known once
     // the style sheet has reached it, and again when the font changes.
     void hug() {
-        if (objectName() == QLatin1String("user") && parentWidget()) parentWidget()->setMaximumWidth(qMin(620, naturalWidth() + 30 + property("beside").toInt()));
+        if (objectName() != QLatin1String("user") || !parentWidget()) return;
+        int w = naturalWidth() + 30 + property("beside").toInt();
+        if (auto *status = parentWidget()->findChild<QWidget *>(QStringLiteral("compactBubbleStatus")); status && !status->isHidden())
+            w = qMax(w, status->sizeHint().width() + 36);
+        parentWidget()->setMaximumWidth(qMin(620, w));
     }
 
 protected:
@@ -2953,7 +2957,7 @@ void ChatView::receive(const QJsonObject &message) {
             remember(shown);
             // Already shown when it was sent, so its echo is dropped. Any queued entry will do, not only the first.
             for (qsizetype i = 0; i < m_pendingUsers.size(); ++i) {
-                if (m_pendingUsers[i].text == shown && m_pendingUsers[i].pictures == pictures) {
+                if (m_pendingUsers[i].text.trimmed() == shown.trimmed() && m_pendingUsers[i].pictures == pictures) {
                     m_pendingUsers.removeAt(i);
                     return;
                 }
@@ -4179,6 +4183,11 @@ void ChatView::startCompaction(const QString &typed, const QStringList &images, 
 
         if (auto *outer = qobject_cast<QVBoxLayout *>(bubble->layout())) outer->addWidget(statusRow);
         statusRow->show();
+        statusLabel->ensurePolished();
+        skipBtn->ensurePolished();
+        cancelBtn->ensurePolished();
+        statusRow->ensurePolished();
+        if (m_pendingCompact.view) m_pendingCompact.view->hug();
         m_pendingCompact.statusRow = statusRow;
         m_pendingCompact.statusLabel = statusLabel;
     }
@@ -4486,7 +4495,7 @@ void ChatView::showOptions() {
     const QJsonArray cheap = m_state.value("compactModels").toArray();
     if (!cheap.isEmpty()) {
         menu->addSeparator();
-        QAction *autoCompact = menu->addAction(QStringLiteral("Compact pasted text on send"));
+        QAction *autoCompact = menu->addAction(QStringLiteral("Compact long text on send"));
         autoCompact->setCheckable(true);
         autoCompact->setChecked(m_autoCompactPaste);
         connect(autoCompact, &QAction::toggled, this, [this](bool on) { m_autoCompactPaste = on; });
