@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "ChatLayoutOptions.h"
+#include "LiveVoice.h"
 
 class ComboBox;
 class QFrame;
@@ -35,6 +36,7 @@ class QKeyEvent;
 class ChatText;
 class ChatPane;
 class FilePreview;
+class LiveVoice;
 
 // askagents's chat drawn with widgets: its sessions, the transcript, and a box to type in. The
 // program stays in the pane's terminal underneath and says what to show (see its cli/NativeChat.h).
@@ -65,6 +67,15 @@ public:
     // What the program sends, one message at a time. Public for tests.
     void receive(const QJsonObject &message);
     bool isRunning() const;
+
+    // Public for tests: inspect or replace the live-voice backend and optionally override
+    // its availability/actions so tests can drive live dictation without system audio.
+    LiveVoice *liveVoice() const { return m_liveVoice; }
+    void setLiveVoice(LiveVoice *voice);
+    void setLiveVoiceActions(std::function<void()> onStart,
+                             std::function<void()> onStop,
+                             std::function<void()> onCancel,
+                             std::optional<bool> available = std::nullopt);
 
 signals:
     void activated(); // the user is working in here
@@ -100,6 +111,24 @@ private:
     void toggleVoice();                      // the microphone button: record, or finish recording
     void showVoice(const QJsonObject &voice); // what the program says of it
     void voiceButton();                      // the button and the box's hint, for where voice has got to
+    void startPendingVoice();                // Send while recording/transcribing: put a transcribing bubble in chat now
+    void finishPendingVoice(const QString &heard); // transcription arrived: fill the bubble and send it
+    void cancelPendingVoice(bool restoreDraft = false, bool notifyHost = true);
+    bool liveVoiceAvailable() const;
+    void connectLiveVoice();
+    void startLiveVoice();
+    void stopLiveVoice();
+    void cancelLiveVoice();
+    void beginLiveDictation(bool usingLiveVoice);
+    void updateLiveDictation(const QString &text);
+    void removeLiveDictationSpan();
+    void cancelVoice();
+    void showVoiceProblem(const QString &problem);
+    void onLiveVoiceStarted();
+    void onLiveVoicePartial(const QString &text);
+    void onLiveVoiceFinal(const QString &text);
+    void onLiveVoiceFailed(const QString &error);
+    void onLiveVoiceCancelled();
     void showPullRequest(const QJsonObject &pr); // the one the session is about, or none
     void placePullRequest(); // in the header's middle when there is room, else on a row of its own
     void writePullRequest(); // its two lines, cut to the width it has
@@ -195,6 +224,7 @@ private:
     bool m_dark;
     int m_paneWidth = 0;
     QToolButton *m_mic = nullptr;
+    QLabel *m_voiceBadge = nullptr;
     QPushButton *m_pr = nullptr;
     QWidget *m_header = nullptr;
     QHBoxLayout *m_headerTop = nullptr;
@@ -202,9 +232,24 @@ private:
     QJsonObject m_prData;
     QString m_voice = QStringLiteral("idle"); // recording, transcribing or downloading, as the program says
     int m_voicePercent = 0;
-    bool m_sendHeard = false; // Send was pressed while speaking: what is heard goes straight off
     QTimer *m_voiceClock = nullptr;
     qint64 m_voiceStarted = 0;
+    QPointer<LiveVoice> m_liveVoice;
+    QPointer<LiveVoice> m_ownedLiveVoice;
+    std::optional<bool> m_liveVoiceAvailable;
+    std::function<void()> m_liveVoiceStart;
+    std::function<void()> m_liveVoiceStop;
+    std::function<void()> m_liveVoiceCancel;
+    struct LiveDictation {
+        bool active = false;
+        int anchor = 0;
+        int length = 0;
+        bool leadingSpace = false;
+        bool usingLiveVoice = false;
+        bool submitOnFinal = false;
+        bool dictatedBefore = false;
+    };
+    LiveDictation m_liveDictation;
     int m_sidebarWidth = 0;
     QString m_fontApplied; // family and size
 
@@ -305,6 +350,8 @@ private:
     QTimer m_undoFor;
     QString m_removed;
     QString m_titleText;
+    QString m_suggestion;            // next-message ghost text suggested by askagents
+    void updatePlaceholder();
     QString m_newSession;            // temporary id of the chat asked for with New; empty once the host has named it
     QString m_sessionBeforeNew;      // the session that was current when New was pressed
     bool m_newAcknowledged = false;  // true once the host switched to an unnamed blank session (session == "")
@@ -329,6 +376,20 @@ private:
         QPointer<QLabel> statusLabel;
     };
     PendingCompaction m_pendingCompact;
+    struct PendingVoice {
+        bool active = false;
+        QString prefix;           // text before the cursor when Send was pressed
+        QString suffix;           // text after the cursor when Send was pressed
+        QStringList files;
+        QList<PastedText> pastes;
+        qint64 startedMs = 0;
+        QPointer<QWidget> row;
+        QPointer<ChatText> view;
+        QPointer<QToolButton> copyBtn;
+        QPointer<QWidget> statusRow;
+        QPointer<QLabel> statusLabel;
+    };
+    PendingVoice m_pendingVoice;
     void switchDraft(const QString &key);
     void applyDraft(const Draft &draft);
     Draft mergeDrafts(const Draft &first, const Draft &second) const;

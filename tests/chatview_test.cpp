@@ -5,6 +5,7 @@
 #include "ChatHost.h"
 #include "ChatPane.h"
 #include "ChatView.h"
+#include "LiveVoice.h"
 #include "CheckStyle.h"
 #include "ShiftWheel.h"
 #include "FilePreview.h"
@@ -1684,6 +1685,319 @@ private slots:
         box->close();
     }
 
+    void sendingVoiceShowsTranscribingBubbleAndNeverMixesWithNextInput() {
+        ChatView chat(nullptr, true);
+        chat.resize(1100, 700);
+        chat.show();
+        auto *input = chat.findChildren<QPlainTextEdit *>().first();
+        auto *badge = chat.findChild<QLabel *>(QStringLiteral("voiceBadge"));
+        QVERIFY(badge && badge->isHidden());
+
+        chat.receive({{"type", "state"}, {"voice", true}});
+        chat.receive({{"type", "voice"}, {"status", "recording"}});
+        QVERIFY(!badge->isHidden());
+        QVERIFY(badge->text().contains(QStringLiteral("Listening")));
+
+        QSignalSpy sent(&chat, &ChatView::sent);
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(sent.count(), 1);
+        QCOMPARE(sent.takeFirst().at(0).toJsonObject().value("action").toString(), QStringLiteral("stop"));
+
+        // Immediately shown in the chat as a transcribing bubble, and the composer badge is hidden so the user can type next.
+        auto *statusLabel = chat.findChild<QLabel *>(QStringLiteral("voiceBubbleLabel"));
+        QVERIFY(statusLabel && !statusLabel->isHidden());
+        QVERIFY(statusLabel->text().startsWith(QStringLiteral("Transcribing")));
+        QVERIFY(badge->isHidden());
+        QCOMPARE(input->toPlainText(), QString());
+
+        // Backend transitions to transcribing; user starts typing their next message in the input box.
+        chat.receive({{"type", "voice"}, {"status", "transcribing"}});
+        input->setPlainText(QStringLiteral("my next message"));
+        QVERIFY(badge->isHidden());
+
+        // Transcription finishes: bubble gets the transcribed text, composer keeps "my next message" untouched!
+        chat.receive({{"type", "voice"}, {"status", "idle"}, {"text", "fix the login bug"}});
+        QCOMPARE(input->toPlainText(), QStringLiteral("my next message"));
+        QCOMPARE(sent.count(), 1);
+        const QJsonObject payload = sent.takeFirst().at(0).toJsonObject();
+        QCOMPARE(payload.value("type").toString(), QStringLiteral("send"));
+        QCOMPARE(payload.value("text").toString(), QStringLiteral("fix the login bug"));
+        QVERIFY(payload.value("voice").toBool());
+        QVERIFY(transcript(chat).contains(QStringLiteral("fix the login bug")));
+        QVERIFY(!transcript(chat).contains(QStringLiteral("my next message")));
+    }
+
+    void cancellingTranscribingVoiceBubbleRestoresDraftAndRemovesBubble() {
+        ChatView chat(nullptr, true);
+        chat.resize(1100, 700);
+        chat.show();
+        auto *input = chat.findChildren<QPlainTextEdit *>().first();
+        chat.receive({{"type", "state"}, {"voice", true}});
+
+        // User typed a prefix, started recording, then hit Enter to send.
+        input->setPlainText(QStringLiteral("Context:"));
+        input->moveCursor(QTextCursor::End);
+        chat.receive({{"type", "voice"}, {"status", "recording"}});
+        QSignalSpy sent(&chat, &ChatView::sent);
+        QTest::keyClick(input, Qt::Key_Return);
+        sent.clear();
+        QCOMPARE(input->toPlainText(), QString());
+
+        chat.receive({{"type", "voice"}, {"status", "transcribing"}});
+        auto *cancelBtn = chat.findChild<QPushButton *>(QStringLiteral("cancelVoice"));
+        QVERIFY(cancelBtn && !cancelBtn->isHidden());
+        QTest::mouseClick(cancelBtn, Qt::LeftButton);
+        QCoreApplication::processEvents();
+
+        // Cancel sent to host, bubble removed, pre-typed draft restored.
+        QCOMPARE(sent.count(), 1);
+        QCOMPARE(sent.takeFirst().at(0).toJsonObject().value("action").toString(), QStringLiteral("cancel"));
+        QCOMPARE(input->toPlainText(), QStringLiteral("Context:"));
+        QTRY_VERIFY(!chat.findChild<QLabel *>(QStringLiteral("voiceBubbleLabel")));
+    }
+
+    void liveTranscriptionStreamsPartialsInPlaceAndFinalizesOnStop() {
+        ChatView chat(nullptr, true);
+        chat.resize(1100, 700);
+        chat.show();
+        chat.receive({{"type", "state"}, {"voice", true}});
+
+        auto *mic = chat.findChild<QToolButton *>(QStringLiteral("mic"));
+        auto *input = chat.findChildren<QPlainTextEdit *>().first();
+        QVERIFY(mic && !mic->isHidden());
+        QVERIFY(chat.liveVoice() != nullptr);
+
+        int starts = 0, stops = 0, cancels = 0;
+        chat.setLiveVoiceActions([&] { ++starts; }, [&] { ++stops; }, [&] { ++cancels; }, true);
+
+        // Place cursor in the middle of existing text so surrounding text must be preserved.
+        input->setPlainText(QStringLiteral("Prefix suffix"));
+        QTextCursor cursor = input->textCursor();
+        cursor.setPosition(6); // right after "Prefix", before " suffix"
+        input->setTextCursor(cursor);
+
+        QSignalSpy sent(&chat, &ChatView::sent);
+        mic->click();
+        QCOMPARE(starts, 1);
+        QCOMPARE(stops, 0);
+        QCOMPARE(cancels, 0);
+        QVERIFY(mic->property("recording").toBool());
+        QVERIFY(sent.isEmpty());
+
+        emit chat.liveVoice()->started();
+        emit chat.liveVoice()->partialText(QStringLiteral("the"));
+        QCOMPARE(input->toPlainText(), QStringLiteral("Prefix the suffix"));
+
+        emit chat.liveVoice()->partialText(QStringLiteral("the flaky"));
+        QCOMPARE(input->toPlainText(), QStringLiteral("Prefix the flaky suffix"));
+
+        emit chat.liveVoice()->partialText(QStringLiteral("build"));
+        QCOMPARE(input->toPlainText(), QStringLiteral("Prefix build suffix"));
+
+        // Stopping transitions to transcribing and finalizes the span in place without auto-submitting.
+        mic->click();
+        QCOMPARE(stops, 1);
+        QVERIFY(!mic->isEnabled());
+
+        emit chat.liveVoice()->finalText(QStringLiteral("the build script"));
+        QCOMPARE(input->toPlainText(), QStringLiteral("Prefix the build script suffix"));
+        QVERIFY(mic->isEnabled() && !mic->property("recording").toBool());
+        QVERIFY(sent.isEmpty());
+
+        // Sending afterwards marks the message as voice-dictated.
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(sent.count(), 1);
+        const QJsonObject payload = sent.takeFirst().at(0).toJsonObject();
+        QCOMPARE(payload.value("type").toString(), QStringLiteral("send"));
+        QCOMPARE(payload.value("text").toString(), QStringLiteral("Prefix the build script suffix"));
+        QVERIFY(payload.value("voice").toBool());
+    }
+
+    void liveTranscriptionEscCancelsAndRemovesUncommittedSpan() {
+        ChatView chat(nullptr, true);
+        chat.resize(1100, 700);
+        chat.show();
+        chat.receive({{"type", "state"}, {"voice", true}});
+
+        auto *mic = chat.findChild<QToolButton *>(QStringLiteral("mic"));
+        auto *input = chat.findChildren<QPlainTextEdit *>().first();
+        QVERIFY(mic && chat.liveVoice());
+
+        int starts = 0, stops = 0, cancels = 0;
+        chat.setLiveVoiceActions([&] { ++starts; }, [&] { ++stops; }, [&] { ++cancels; }, true);
+
+        input->setPlainText(QStringLiteral("Keep this"));
+        input->moveCursor(QTextCursor::End);
+
+        mic->click();
+        QCOMPARE(starts, 1);
+        emit chat.liveVoice()->partialText(QStringLiteral("temporary words"));
+        QCOMPARE(input->toPlainText(), QStringLiteral("Keep this temporary words"));
+
+        // Esc cancels live dictation and strips only the uncommitted span.
+        QTest::keyClick(input, Qt::Key_Escape);
+        QCOMPARE(cancels, 1);
+        QCOMPARE(input->toPlainText(), QStringLiteral("Keep this"));
+        QVERIFY(mic->isEnabled() && !mic->property("recording").toBool());
+
+        // A subsequent cancelled() signal from the backend is a safe no-op.
+        emit chat.liveVoice()->cancelled();
+        QCOMPARE(input->toPlainText(), QStringLiteral("Keep this"));
+
+        // Since dictation was cancelled, sending the typed text does not carry the voice flag.
+        QSignalSpy sent(&chat, &ChatView::sent);
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(sent.count(), 1);
+        const QJsonObject payload = sent.takeFirst().at(0).toJsonObject();
+        QCOMPARE(payload.value("text").toString(), QStringLiteral("Keep this"));
+        QVERIFY(!payload.contains("voice"));
+    }
+
+    void liveTranscriptionEnterWhileRecordingAutoSubmitsOnFinal() {
+        ChatView chat(nullptr, true);
+        chat.resize(1100, 700);
+        chat.show();
+        chat.receive({{"type", "state"}, {"voice", true}});
+
+        auto *mic = chat.findChild<QToolButton *>(QStringLiteral("mic"));
+        auto *input = chat.findChildren<QPlainTextEdit *>().first();
+        QVERIFY(mic && chat.liveVoice());
+
+        int starts = 0, stops = 0, cancels = 0;
+        chat.setLiveVoiceActions([&] { ++starts; }, [&] { ++stops; }, [&] { ++cancels; }, true);
+
+        input->setPlainText(QStringLiteral("Context:"));
+        input->moveCursor(QTextCursor::End);
+
+        mic->click();
+        QCOMPARE(starts, 1);
+        emit chat.liveVoice()->partialText(QStringLiteral("check the logs"));
+        QCOMPARE(input->toPlainText(), QStringLiteral("Context: check the logs"));
+
+        // Pressing Enter while recording stops LiveVoice and waits for finalText before sending.
+        QSignalSpy sent(&chat, &ChatView::sent);
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(stops, 1);
+        QVERIFY(!mic->isEnabled());
+        QVERIFY(sent.isEmpty());
+
+        emit chat.liveVoice()->finalText(QStringLiteral("check the build logs"));
+        QCOMPARE(sent.count(), 1);
+        const QJsonObject payload = sent.takeFirst().at(0).toJsonObject();
+        QCOMPARE(payload.value("type").toString(), QStringLiteral("send"));
+        QCOMPARE(payload.value("text").toString(), QStringLiteral("Context: check the build logs"));
+        QVERIFY(payload.value("voice").toBool());
+        QVERIFY(input->toPlainText().isEmpty());
+        QVERIFY(mic->isEnabled() && !mic->property("recording").toBool());
+    }
+
+    void liveTranscriptPreservesTextAcrossSilenceResets() {
+        LiveVoiceTranscript buf;
+
+        // Normal streaming revisions stay in the same utterance.
+        QCOMPARE(buf.update(QStringLiteral("check why"), false, 0), QStringLiteral("check why"));
+        QCOMPARE(buf.update(QStringLiteral("Check why transcription"), false, 300),
+                 QStringLiteral("Check why transcription"));
+
+        // Empty partial during silence commits the prior utterance without wiping it or adding a trailing comma.
+        QCOMPARE(buf.update(QString(), false, 1800), QStringLiteral("Check why transcription"));
+        QCOMPARE(buf.update(QStringLiteral("loses my text"), false, 400),
+                 QStringLiteral("Check why transcription, loses my text"));
+
+        // Utterance reset without an empty partial in between (recognizer drops earlier words).
+        QCOMPARE(buf.update(QStringLiteral("when I pause"), false, 600),
+                 QStringLiteral("Check why transcription, loses my text, when I pause"));
+
+        // Short single-word revision right away is NOT treated as a reset.
+        LiveVoiceTranscript rev;
+        QCOMPARE(rev.update(QStringLiteral("um"), false, 0), QStringLiteral("um"));
+        QCOMPARE(rev.update(QStringLiteral("I'm"), false, 200), QStringLiteral("I'm"));
+
+        // Single-word utterance followed by a long pause and a different word IS a reset.
+        QCOMPARE(rev.update(QStringLiteral("ready"), false, 2000), QStringLiteral("I'm, ready"));
+
+        // Empty final result still returns the accumulated transcript without a trailing comma.
+        QCOMPARE(rev.update(QString(), true, 500), QStringLiteral("I'm, ready"));
+
+        // Prior utterance already ending with punctuation joins with a single space, not a duplicate comma.
+        for (const QChar punct : {QLatin1Char(','), QLatin1Char('.'), QLatin1Char('!'),
+                                  QLatin1Char('?'), QLatin1Char(';'), QLatin1Char(':')}) {
+            LiveVoiceTranscript punctuated;
+            const QString first = QStringLiteral("First part") + punct;
+            QCOMPARE(punctuated.update(first, false, 0), first);
+            QCOMPARE(punctuated.update(QString(), false, 1500), first);
+            QCOMPARE(punctuated.update(QStringLiteral("second part"), false, 400),
+                     first + QStringLiteral(" second part"));
+        }
+
+        // Stopping on silence leaves no trailing comma.
+        LiveVoiceTranscript stopOnSilence;
+        QCOMPARE(stopOnSilence.update(QStringLiteral("hello there"), false, 0),
+                 QStringLiteral("hello there"));
+        QCOMPARE(stopOnSilence.update(QString(), false, 1800),
+                 QStringLiteral("hello there"));
+        QCOMPARE(stopOnSilence.update(QString(), true, 500),
+                 QStringLiteral("hello there"));
+        QCOMPARE(stopOnSilence.combined(), QStringLiteral("hello there"));
+    }
+
+    void batchAskagentsVoiceFlowRemainsCompatibleWhenLiveVoiceUnavailable() {
+        ChatView chat(nullptr, true);
+        chat.resize(1100, 700);
+        chat.show();
+        chat.setLiveVoice(nullptr); // force fallback to the askagents socket voice protocol
+        chat.receive({{"type", "state"}, {"voice", true}});
+
+        auto *mic = chat.findChild<QToolButton *>(QStringLiteral("mic"));
+        auto *input = chat.findChildren<QPlainTextEdit *>().first();
+        QVERIFY(mic && !mic->isHidden());
+
+        // Batch flow: mic click -> socket start -> recording -> mic click -> socket stop -> transcribing -> idle + text.
+        QSignalSpy sent(&chat, &ChatView::sent);
+        mic->click();
+        QCOMPARE(sent.count(), 1);
+        QCOMPARE(sent.last().at(0).toJsonObject().value("type").toString(), QStringLiteral("voice"));
+        QCOMPARE(sent.takeFirst().at(0).toJsonObject().value("action").toString(), QStringLiteral("start"));
+
+        chat.receive({{"type", "voice"}, {"status", "recording"}});
+        QVERIFY(mic->property("recording").toBool());
+        QVERIFY(input->placeholderText().startsWith(QStringLiteral("Listening")));
+
+        input->setPlainText(QStringLiteral("Note:"));
+        input->moveCursor(QTextCursor::End);
+
+        mic->click();
+        QCOMPARE(sent.count(), 1);
+        QCOMPARE(sent.takeFirst().at(0).toJsonObject().value("action").toString(), QStringLiteral("stop"));
+
+        chat.receive({{"type", "voice"}, {"status", "transcribing"}});
+        QVERIFY(!mic->isEnabled());
+
+        chat.receive({{"type", "voice"}, {"status", "idle"}, {"text", "run the tests"}});
+        QCOMPARE(input->toPlainText(), QStringLiteral("Note: run the tests"));
+        QVERIFY(mic->isEnabled() && !mic->property("recording").toBool());
+
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(sent.count(), 1);
+        const QJsonObject payload = sent.takeFirst().at(0).toJsonObject();
+        QCOMPARE(payload.value("type").toString(), QStringLiteral("send"));
+        QCOMPARE(payload.value("text").toString(), QStringLiteral("Note: run the tests"));
+        QVERIFY(payload.value("voice").toBool());
+
+        // Socket-based streaming partials also update in-place and finalize cleanly.
+        input->setPlainText(QStringLiteral("Start  end"));
+        QTextCursor cursor = input->textCursor();
+        cursor.setPosition(6); // after "Start ", before " end"
+        input->setTextCursor(cursor);
+
+        chat.receive({{"type", "voice"}, {"status", "recording"}, {"partial", "middle"}});
+        QCOMPARE(input->toPlainText(), QStringLiteral("Start middle end"));
+        chat.receive({{"type", "voice"}, {"status", "recording"}, {"partial", "middle part"}});
+        QCOMPARE(input->toPlainText(), QStringLiteral("Start middle part end"));
+        chat.receive({{"type", "voice"}, {"status", "idle"}, {"text", "final part"}});
+        QCOMPARE(input->toPlainText(), QStringLiteral("Start final part end"));
+    }
+
     void aFileInAReplyOpensBesideIt() {
         QTemporaryDir tmp;
         QDir(tmp.path()).mkpath(QStringLiteral("src"));
@@ -2036,19 +2350,17 @@ private slots:
         QVERIFY(input);
         chat.receive({{"type", "state"}, {"running", true}});
 
-        // The bubble is there before any echo, and the message goes out once.
+        // While running, the message goes out once to be queued and no optimistic bubble is inserted.
         QTest::keyClicks(input, "queued once");
         QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(chat.findChildren<QTextBrowser *>(QStringLiteral("user")).size(), 0);
+        QCOMPARE(sendsIn(written(program)), 1);
+
+        // When the host dequeues and echoes the user item, it renders once.
+        chat.receive(item("user", "queued once"));
         auto users = chat.findChildren<QTextBrowser *>(QStringLiteral("user"));
         QCOMPARE(users.size(), 1);
         QCOMPARE(users.first()->toPlainText(), QStringLiteral("queued once"));
-        QCOMPARE(sendsIn(written(program)), 1);
-
-        // Exactly one entry is queued for it: the first echo is matched to it, so a second identical echo adds a bubble.
-        chat.receive(item("user", "queued once"));
-        QCOMPARE(chat.findChildren<QTextBrowser *>(QStringLiteral("user")).size(), 1);
-        chat.receive(item("user", "queued once"));
-        QCOMPARE(chat.findChildren<QTextBrowser *>(QStringLiteral("user")).size(), 2);
     }
 
     void hostEchoOfASentMessageDoesNotRepeatTheBubble() {

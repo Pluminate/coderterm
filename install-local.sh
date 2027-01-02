@@ -8,7 +8,8 @@
 #   ./install-local.sh --dest DIR     install somewhere else
 #   ./install-local.sh -y, --yes      auto-install missing build requirements without prompting
 #
-# macOS:   bundles Qt into /Applications/CoderTerm.app (default; ad-hoc signed, not notarized).
+# macOS:   bundles Qt into /Applications/CoderTerm.app (default; auto-signs with your local
+#          Developer ID / Apple Development identity if available, else ad-hoc; override with SIGN_IDENTITY).
 # Linux:   installs to ~/.local/lib/coderterm with a launcher symlink in ~/.local/bin and a desktop entry
 #          (--dest is the prefix, default ~/.local). Uses the system Qt 6, so keep it installed.
 # Windows: from Git Bash/MSYS2, builds with MSVC/Ninja and bundles Qt into %LOCALAPPDATA%\CoderTerm.
@@ -266,7 +267,15 @@ pt_install_macos() {
   local stage="$BUILD_DIR/bundle"
   local app="$stage/$APP_NAME"
   mkdir -p "$stage"
-  QT_DIR="$qt_prefix" "$ROOT/packaging/macos-bundle.sh" "$BUILD_DIR" "$stage"
+  if [ -z "${SIGN_IDENTITY+x}" ]; then
+    SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
+      | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n1 || true)"
+    if [ -z "$SIGN_IDENTITY" ]; then
+      SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
+        | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -n1 || true)"
+    fi
+  fi
+  SIGN_IDENTITY="$SIGN_IDENTITY" QT_DIR="$qt_prefix" "$ROOT/packaging/macos-bundle.sh" "$BUILD_DIR" "$stage"
 
   local sudo_cmd=""
   if [ -d "$dest" ] && [ ! -w "$dest" ]; then

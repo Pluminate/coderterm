@@ -62,7 +62,16 @@ set(TP_SOURCES
   src/AutoscrollController.cpp src/AutoscrollController.h
   src/MainWindow.cpp src/MainWindow.h
   src/GlobalHotkey.cpp src/GlobalHotkey.h
+  src/LiveVoice.h
 )
+
+# Live speech-to-text backend.
+if(APPLE)
+  list(APPEND TP_SOURCES src/LiveVoice_mac.mm)
+  set(TP_LIVEVOICE_LIBS "-framework Speech" "-framework AVFoundation")
+else()
+  list(APPEND TP_SOURCES src/LiveVoice_none.cpp)
+endif()
 
 # Global show/hide hotkey backend.
 if(APPLE)
@@ -86,7 +95,7 @@ endif()
 qt_add_executable(coderterm WIN32 src/main.cpp ${TP_SOURCES})
 qt_add_resources(coderterm "icons" PREFIX "/" FILES resources/pluminate.png)
 target_include_directories(coderterm PRIVATE src)
-target_link_libraries(coderterm PRIVATE coderterm_engine coderterm_chat_ui coderterm_core Qt6::Widgets Qt6::Concurrent Qt6::Svg Qt6::Network ${TP_HOTKEY_LIBS})
+target_link_libraries(coderterm PRIVATE coderterm_engine coderterm_chat_ui coderterm_core Qt6::Widgets Qt6::Concurrent Qt6::Svg Qt6::Network ${TP_HOTKEY_LIBS} ${TP_LIVEVOICE_LIBS})
 if(WIN32)
   target_link_libraries(coderterm PRIVATE dwmapi)
   target_sources(coderterm PRIVATE packaging/coderterm.rc)
@@ -119,11 +128,15 @@ tp_qt_test(terminal_screen_test)
 tp_qt_test(terminalview_test)
 qt_add_executable(chatview_test tests/chatview_test.cpp src/ChatView.cpp src/ChatView.h src/ComboBox.h src/MenuStyle.cpp
   src/CodeSearch.cpp src/FilePreview.cpp src/FilePreview.h src/PluminateLink.cpp engine/qt/FileLinks.cpp
-  src/AutoscrollController.cpp src/AutoscrollController.h src/ChatHost.cpp src/ChatHost.h)
+  src/AutoscrollController.cpp src/AutoscrollController.h src/ChatHost.cpp src/ChatHost.h
+  src/LiveVoice.h)
 target_include_directories(chatview_test PRIVATE src engine/qt)
-target_link_libraries(chatview_test PRIVATE coderterm_chat_ui Qt6::Widgets Qt6::Network Qt6::Svg Qt6::Test)
+target_link_libraries(chatview_test PRIVATE coderterm_chat_ui Qt6::Widgets Qt6::Network Qt6::Svg Qt6::Test ${TP_LIVEVOICE_LIBS})
 if(APPLE)
+  target_sources(chatview_test PRIVATE src/LiveVoice_mac.mm)
   target_link_libraries(chatview_test PRIVATE "-framework CoreFoundation")
+else()
+  target_sources(chatview_test PRIVATE src/LiveVoice_none.cpp)
 endif()
 add_test(NAME chatview_test COMMAND chatview_test)
 set_tests_properties(chatview_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

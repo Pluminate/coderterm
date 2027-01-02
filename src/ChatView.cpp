@@ -1,10 +1,12 @@
 #include "ChatView.h"
 #include "AutoscrollController.h"
 #include "DiffCounts.h"
+#include "LiveVoice.h"
 #include "RepoSummary.h"
 #include "Busy.h"
 #include "ChatPane.h"
 #include "ComboBox.h"
+#include "Toast.h"
 
 #include <QtMath>
 #include <QRegularExpressionValidator>
@@ -389,6 +391,7 @@ private:
                 QApplication::clipboard()->setText(lines.join(QLatin1Char('\n')));
                 m_copy->setText(QStringLiteral("Copied"));
                 placeCopy();
+                Toast::show(this, QStringLiteral("Code copied"), palette().color(QPalette::Window).lightness() < 128);
             });
         }
         if (m_copy->isHidden() || m_copyFrom != block.blockNumber()) m_copy->setText(QStringLiteral("Copy"));
@@ -1859,6 +1862,10 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_shellBadge->setObjectName(QStringLiteral("shellBadge"));
     m_shellBadge->hide();
     composer->addWidget(m_shellBadge);
+    m_voiceBadge = new QLabel(m_composer);
+    m_voiceBadge->setObjectName(QStringLiteral("voiceBadge"));
+    m_voiceBadge->hide();
+    composer->addWidget(m_voiceBadge);
     m_input = new ChatInput(m_composer);
     m_input->setPlaceholderText(QStringLiteral("Ask anything… (! to run a shell command)"));
     m_input->installEventFilter(this);
@@ -1884,8 +1891,7 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
             return true;
         }
         if (e->key() == Qt::Key_Escape && (m_voice == "recording" || m_voice == "transcribing")) { // not the run
-            m_sendHeard = false;
-            send({{"type", "voice"}, {"action", "cancel"}});
+            cancelVoice();
             return true;
         }
         if (e->key() == Qt::Key_Escape) {
@@ -1899,7 +1905,17 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
             else if (m_running) send({{"type", "stop"}});
             return true;
         }
-        if (m_commands->isHidden()) return recall(e);
+        if (m_commands->isHidden()) {
+            const bool noMod = !(e->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier));
+            if (noMod && (e->key() == Qt::Key_Tab || e->key() == Qt::Key_Right)
+                && m_input->toPlainText().isEmpty() && !m_suggestion.isEmpty()
+                && !m_running && !m_shellMode && m_voice == "idle") {
+                m_input->setPlainText(m_suggestion);
+                m_input->moveCursor(QTextCursor::End);
+                return true;
+            }
+            return recall(e);
+        }
         const int row = m_commands->currentRow(), count = m_commands->count();
         if (e->key() == Qt::Key_Up || e->key() == Qt::Key_Down) {
             m_commands->setCurrentRow((row + (e->key() == Qt::Key_Up ? count - 1 : 1)) % count);
@@ -1990,6 +2006,9 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_voiceClock = new QTimer(this);
     m_voiceClock->setInterval(500);
     connect(m_voiceClock, &QTimer::timeout, this, [this] { voiceButton(); });
+    m_ownedLiveVoice = new LiveVoice(this);
+    m_liveVoice = m_ownedLiveVoice;
+    connectLiveVoice();
     connect(m_mic, &QToolButton::clicked, this, [this] { toggleVoice(); focusInput(); });
     connect(m_input, &QPlainTextEdit::textChanged, this, [this] { // wiped: what was spoken or pasted is gone
         if (m_input->document()->isEmpty()) {
@@ -2035,6 +2054,9 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
         connect(m_socket, &QLocalSocket::readyRead, this, read);
         connect(m_socket, &QLocalSocket::disconnected, this, [this] {
             cancelCompaction();
+            cancelPendingVoice(false, false);
+            if (m_liveDictation.usingLiveVoice) cancelVoice();
+            else m_liveDictation = {};
             m_newWait.stop();
             m_newSession.clear();
             m_newAcknowledged = false;
@@ -2056,38 +2078,261 @@ void ChatView::send(const QJsonObject &message) {
     emit sent(message);
 }
 
+void ChatView::setLiveVoice(LiveVoice *voice) {
+    if (m_liveVoice == voice) return;
+    if (m_liveVoice) disconnect(m_liveVoice, nullptr, this, nullptr);
+    m_liveVoice = voice;
+    connectLiveVoice();
+}
+
+void ChatView::setLiveVoiceActions(std::function<void()> onStart,
+                                   std::function<void()> onStop,
+                                   std::function<void()> onCancel,
+                                   std::optional<bool> available) {
+    m_liveVoiceStart = std::move(onStart);
+    m_liveVoiceStop = std::move(onStop);
+    m_liveVoiceCancel = std::move(onCancel);
+    m_liveVoiceAvailable = available;
+}
+
+bool ChatView::liveVoiceAvailable() const {
+    if (m_liveVoiceAvailable.has_value()) return *m_liveVoiceAvailable && m_liveVoice != nullptr;
+    return m_liveVoice != nullptr && LiveVoice::isAvailable();
+}
+
+void ChatView::connectLiveVoice() {
+    if (!m_liveVoice) return;
+    connect(m_liveVoice, &LiveVoice::started, this, &ChatView::onLiveVoiceStarted);
+    connect(m_liveVoice, &LiveVoice::partialText, this, &ChatView::onLiveVoicePartial);
+    connect(m_liveVoice, &LiveVoice::finalText, this, &ChatView::onLiveVoiceFinal);
+    connect(m_liveVoice, &LiveVoice::failed, this, &ChatView::onLiveVoiceFailed);
+    connect(m_liveVoice, &LiveVoice::cancelled, this, &ChatView::onLiveVoiceCancelled);
+}
+
+void ChatView::startLiveVoice() {
+    if (m_liveVoiceStart) m_liveVoiceStart();
+    else if (m_liveVoice) m_liveVoice->start();
+}
+
+void ChatView::stopLiveVoice() {
+    if (m_liveVoiceStop) m_liveVoiceStop();
+    else if (m_liveVoice) m_liveVoice->stop();
+}
+
+void ChatView::cancelLiveVoice() {
+    if (m_liveVoiceCancel) m_liveVoiceCancel();
+    else if (m_liveVoice) m_liveVoice->cancel();
+}
+
+void ChatView::beginLiveDictation(bool usingLiveVoice) {
+    const QString before = m_input->toPlainText();
+    const int pos = qBound(0, m_input->textCursor().position(), int(before.size()));
+    m_liveDictation = {};
+    m_liveDictation.active = true;
+    m_liveDictation.anchor = pos;
+    m_liveDictation.length = 0;
+    m_liveDictation.leadingSpace = (pos > 0 && !before.at(pos - 1).isSpace());
+    m_liveDictation.usingLiveVoice = usingLiveVoice;
+    m_liveDictation.dictatedBefore = m_dictated;
+}
+
+void ChatView::updateLiveDictation(const QString &text) {
+    if (!m_liveDictation.active) return;
+    const int docLen = int(m_input->toPlainText().size());
+    const int start = qBound(0, m_liveDictation.anchor, docLen);
+    const int end = qBound(start, start + m_liveDictation.length, docLen);
+    const QString replacement = text.isEmpty()
+        ? QString()
+        : (m_liveDictation.leadingSpace ? QStringLiteral(" ") + text : text);
+    QTextCursor c = m_input->textCursor();
+    c.beginEditBlock();
+    c.setPosition(start);
+    c.setPosition(end, QTextCursor::KeepAnchor);
+    c.insertText(replacement);
+    c.endEditBlock();
+    m_liveDictation.anchor = start;
+    m_liveDictation.length = int(replacement.size());
+    m_input->setTextCursor(c);
+    if (!text.isEmpty()) m_dictated = true;
+    m_input->viewport()->update();
+}
+
+void ChatView::removeLiveDictationSpan() {
+    if (!m_liveDictation.active) return;
+    const int docLen = int(m_input->toPlainText().size());
+    const int start = qBound(0, m_liveDictation.anchor, docLen);
+    const int end = qBound(start, start + m_liveDictation.length, docLen);
+    if (end > start) {
+        QTextCursor c = m_input->textCursor();
+        c.beginEditBlock();
+        c.setPosition(start);
+        c.setPosition(end, QTextCursor::KeepAnchor);
+        c.removeSelectedText();
+        c.endEditBlock();
+        m_input->setTextCursor(c);
+    }
+    m_dictated = m_liveDictation.dictatedBefore && !m_input->document()->isEmpty();
+    m_liveDictation.length = 0;
+    m_input->viewport()->update();
+}
+
+void ChatView::cancelVoice() {
+    if (m_liveDictation.usingLiveVoice) {
+        removeLiveDictationSpan();
+        m_liveDictation = {};
+        m_voice = QStringLiteral("idle");
+        m_voiceClock->stop();
+        voiceButton();
+        cancelLiveVoice();
+        return;
+    }
+    if (m_pendingVoice.active) {
+        cancelPendingVoice(true);
+    } else {
+        if (m_liveDictation.active) {
+            removeLiveDictationSpan();
+            m_liveDictation = {};
+        }
+        send({{"type", "voice"}, {"action", "cancel"}});
+    }
+}
+
+void ChatView::showVoiceProblem(const QString &problem) {
+    if (problem.isEmpty()) return;
+    auto *box = new QMessageBox(this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setObjectName(QStringLiteral("voiceProblem"));
+    box->setWindowTitle(QStringLiteral("Voice input"));
+    box->setText(problem);
+    box->open();
+}
+
+void ChatView::onLiveVoiceStarted() {
+    if (!m_liveDictation.active) beginLiveDictation(true);
+    else m_liveDictation.usingLiveVoice = true;
+    const bool wasRecording = (m_voice == QLatin1String("recording"));
+    m_voice = QStringLiteral("recording");
+    if (!wasRecording) {
+        m_voiceStarted = QDateTime::currentMSecsSinceEpoch();
+        m_voiceClock->start();
+    }
+    voiceButton();
+}
+
+void ChatView::onLiveVoicePartial(const QString &text) {
+    if (!m_liveDictation.active) beginLiveDictation(true);
+    else m_liveDictation.usingLiveVoice = true;
+    if (m_voice != QLatin1String("recording")) {
+        m_voice = QStringLiteral("recording");
+        m_voiceStarted = QDateTime::currentMSecsSinceEpoch();
+        m_voiceClock->start();
+        voiceButton();
+    }
+    updateLiveDictation(text);
+}
+
+void ChatView::onLiveVoiceFinal(const QString &text) {
+    const bool shouldSubmit = m_liveDictation.submitOnFinal;
+    if (!m_liveDictation.active && !text.isEmpty()) beginLiveDictation(true);
+    if (m_liveDictation.active) updateLiveDictation(text);
+    m_liveDictation = {};
+    m_voice = QStringLiteral("idle");
+    m_voiceClock->stop();
+    voiceButton();
+    if (shouldSubmit) submit();
+}
+
+void ChatView::onLiveVoiceFailed(const QString &error) {
+    m_liveDictation = {};
+    m_voice = QStringLiteral("idle");
+    m_voiceClock->stop();
+    voiceButton();
+    showVoiceProblem(error);
+}
+
+void ChatView::onLiveVoiceCancelled() {
+    if (m_liveDictation.active) removeLiveDictationSpan();
+    m_liveDictation = {};
+    m_voice = QStringLiteral("idle");
+    m_voiceClock->stop();
+    voiceButton();
+}
+
 void ChatView::toggleVoice() {
-    if (m_voice == "idle") send({{"type", "voice"}, {"action", "start"}});
-    else if (m_voice == "recording") send({{"type", "voice"}, {"action", "stop"}});
+    if (m_voice == "idle") {
+        if (liveVoiceAvailable()) {
+            beginLiveDictation(true);
+            m_voice = QStringLiteral("recording");
+            m_voiceStarted = QDateTime::currentMSecsSinceEpoch();
+            m_voiceClock->start();
+            voiceButton();
+            startLiveVoice();
+        } else {
+            send({{"type", "voice"}, {"action", "start"}});
+        }
+    } else if (m_voice == "recording") {
+        if (m_liveDictation.usingLiveVoice) {
+            m_voice = QStringLiteral("transcribing");
+            m_voiceClock->stop();
+            voiceButton();
+            stopLiveVoice();
+        } else {
+            send({{"type", "voice"}, {"action", "stop"}});
+        }
+    }
 }
 
 void ChatView::showVoice(const QJsonObject &voice) {
     const QString before = std::exchange(m_voice, voice.value("status").toString());
     m_voicePercent = voice.value("percent").toInt();
     if (m_voice == "recording") {
-        m_voiceStarted = QDateTime::currentMSecsSinceEpoch();
-        m_voiceClock->start();
-    } else {
+        if (before != QLatin1String("recording")) {
+            m_voiceStarted = QDateTime::currentMSecsSinceEpoch();
+            m_voiceClock->start();
+        }
+    } else if (!m_pendingVoice.active) {
         m_voiceClock->stop();
     }
-    voiceButton();
-    if (const QString heard = voice.value("text").toString(); !heard.isEmpty()) {
-        // Where the cursor is, with a space from what is already there.
-        const QString typed = m_input->toPlainText().left(m_input->textCursor().position());
-        m_input->insertPlainText((typed.isEmpty() || typed.back().isSpace() ? QString() : QStringLiteral(" ")) + heard);
-        m_dictated = true;
-        if (std::exchange(m_sendHeard, false)) submit();
+    const QString heard = voice.value("text").toString();
+    const bool hasPartial = (m_voice == "recording") && voice.contains(QStringLiteral("partial"));
+    if (m_pendingVoice.active) {
+        if (!heard.isEmpty()) {
+            finishPendingVoice(heard);
+        } else if (m_voice == "idle") {
+            cancelPendingVoice(true, false);
+        }
+    } else if (hasPartial) {
+        const QString partial = voice.value(QStringLiteral("partial")).toString();
+        if (!m_liveDictation.active) beginLiveDictation(false);
+        updateLiveDictation(partial);
+    } else if (!heard.isEmpty()) {
+        if (m_liveDictation.active) {
+            updateLiveDictation(heard);
+            m_liveDictation = {};
+        } else {
+            // Where the cursor is, with a space from what is already there.
+            const QString typed = m_input->toPlainText().left(m_input->textCursor().position());
+            m_input->insertPlainText((typed.isEmpty() || typed.back().isSpace() ? QString() : QStringLiteral(" ")) + heard);
+            m_dictated = true;
+            m_input->viewport()->update();
+        }
+    } else if (m_voice == "idle") {
+        m_liveDictation = {};
     }
-    if (m_voice == "idle") m_sendHeard = false;
+    voiceButton();
     const QString problem = voice.value("problem").toString();
     if (problem.isEmpty() && !(voice.value("downloaded").toBool() && before == "downloading")) return;
+    if (!problem.isEmpty() && !voice.value("download").toBool()) {
+        showVoiceProblem(problem);
+        return;
+    }
     auto *box = new QMessageBox(this);
     box->setAttribute(Qt::WA_DeleteOnClose);
     box->setObjectName(QStringLiteral("voiceProblem"));
     box->setWindowTitle(QStringLiteral("Voice input"));
     if (problem.isEmpty()) {
         box->setText(QStringLiteral("The speech model is downloaded. Click the microphone and speak."));
-    } else if (voice.value("download").toBool()) {
+    } else {
         box->setText(QStringLiteral("Voice input needs a speech model, about 148 MB. It is fetched once, and what you say "
                                     "never leaves this computer."));
         QPushButton *get = box->addButton(QStringLiteral("Download"), QMessageBox::AcceptRole);
@@ -2095,8 +2340,6 @@ void ChatView::showVoice(const QJsonObject &voice) {
         connect(box, &QMessageBox::finished, this, [this, box, get] {
             if (box->clickedButton() == get) send({{"type", "voice"}, {"action", "download"}});
         });
-    } else {
-        box->setText(problem);
     }
     box->open();
 }
@@ -2109,17 +2352,263 @@ void ChatView::voiceButton() {
     m_mic->style()->unpolish(m_mic); // the style sheet looks at the property
     m_mic->style()->polish(m_mic);
     m_mic->setToolTip(recording ? QStringLiteral("Finish: the words go into the box") : QStringLiteral("Speak (Ctrl+R)"));
-    QString hint = QStringLiteral("Ask anything…");
-    if (recording) {
+    QString badge;
+    if (!m_pendingVoice.active) {
+        if (recording) {
+            const qint64 seconds = (QDateTime::currentMSecsSinceEpoch() - m_voiceStarted) / 1000;
+            badge = QStringLiteral("● Listening… %1:%2  ·  Enter sends  ·  Esc cancels")
+                        .arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0'));
+        } else if (m_voice == "transcribing") {
+            badge = QStringLiteral("Transcribing…  ·  Enter sends  ·  Esc cancels");
+        } else if (m_voice == "downloading") {
+            badge = QStringLiteral("Downloading the speech model… %1%").arg(m_voicePercent);
+        }
+    } else if (m_pendingVoice.statusLabel) {
+        const qint64 secs = (QDateTime::currentMSecsSinceEpoch() - m_pendingVoice.startedMs) / 1000;
+        m_pendingVoice.statusLabel->setText(QStringLiteral("Transcribing… %1 s").arg(secs));
+    }
+    if (m_voiceBadge) {
+        m_voiceBadge->setText(badge);
+        m_voiceBadge->setProperty("recording", recording && !m_pendingVoice.active);
+        m_voiceBadge->style()->unpolish(m_voiceBadge);
+        m_voiceBadge->style()->polish(m_voiceBadge);
+        m_voiceBadge->setVisible(!badge.isEmpty());
+    }
+    updatePlaceholder();
+}
+
+void ChatView::updatePlaceholder() {
+    if (!m_input) return;
+    QString hint = QStringLiteral("Ask anything… (! to run a shell command)");
+    if (!m_pendingVoice.active && m_voice == "recording") {
         const qint64 seconds = (QDateTime::currentMSecsSinceEpoch() - m_voiceStarted) / 1000;
         hint = QStringLiteral("Listening… %1:%2  ·  Esc cancels")
                    .arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0'));
-    } else if (m_voice == "transcribing") {
+    } else if (!m_pendingVoice.active && m_voice == "transcribing") {
         hint = QStringLiteral("Transcribing…");
-    } else if (m_voice == "downloading") {
+    } else if (!m_pendingVoice.active && m_voice == "downloading") {
         hint = QStringLiteral("Downloading the speech model… %1%").arg(m_voicePercent);
+    } else if (!m_suggestion.isEmpty() && !m_running && !m_shellMode) {
+        hint = m_suggestion + QStringLiteral("  (Tab to accept)");
     }
-    if (m_input) m_input->setPlaceholderText(hint);
+    m_input->setPlaceholderText(hint);
+    m_input->viewport()->update();
+}
+
+// Send was pressed while recording or transcribing: move the pending voice message straight into
+// the chat as a transcribing bubble and clear the composer so the next message can be typed safely.
+void ChatView::startPendingVoice() {
+    const QString raw = m_input->toPlainText();
+    const int cursor = m_input->textCursor().position();
+    m_pendingVoice = {};
+    m_pendingVoice.active = true;
+    if (m_liveDictation.active) {
+        const int docLen = int(raw.size());
+        const int start = qBound(0, m_liveDictation.anchor, docLen);
+        const int end = qBound(start, start + m_liveDictation.length, docLen);
+        m_pendingVoice.prefix = raw.left(start);
+        m_pendingVoice.suffix = raw.mid(end);
+        m_liveDictation = {};
+    } else {
+        m_pendingVoice.prefix = raw.left(cursor);
+        m_pendingVoice.suffix = raw.mid(cursor);
+    }
+    m_pendingVoice.files = m_files;
+    m_pendingVoice.pastes = m_pastes;
+    m_pendingVoice.startedMs = QDateTime::currentMSecsSinceEpoch();
+
+    m_recall = -1;
+    m_dictated = false;
+    m_input->clear();
+    m_commands->hide();
+    m_files.clear();
+    m_pastes.clear();
+    m_follow = true;
+
+    const QString preview = raw.trimmed();
+    flushDelta();
+    m_live = nullptr;
+    m_steps = nullptr;
+    QFrame *bubble = addUserBubble(preview, {}, true);
+    m_pendingVoice.row = bubble ? bubble->parentWidget() : nullptr;
+    m_pendingVoice.view = bubble ? static_cast<ChatText *>(bubble->findChild<QTextBrowser *>(QStringLiteral("user"))) : nullptr;
+    m_pendingVoice.copyBtn = bubble ? bubble->findChild<QToolButton *>(QStringLiteral("copyUserMessage")) : nullptr;
+    if (preview.isEmpty() && !m_exchanges.isEmpty() && m_exchanges.last().row == m_pendingVoice.row) {
+        m_exchanges.last().message = QStringLiteral("Transcribing…");
+    }
+
+    if (bubble) {
+        if (m_pendingVoice.copyBtn) m_pendingVoice.copyBtn->hide();
+        if (preview.isEmpty() && m_pendingVoice.view) m_pendingVoice.view->hide();
+
+        auto *statusRow = new QWidget(bubble);
+        statusRow->setObjectName(QStringLiteral("voiceBubbleStatus"));
+        auto *statusLayout = new QHBoxLayout(statusRow);
+        statusLayout->setContentsMargins(0, preview.isEmpty() ? 0 : 4, 0, 0);
+        statusLayout->setSpacing(8);
+        auto *statusLabel = new QLabel(QStringLiteral("Transcribing… 0 s"), statusRow);
+        statusLabel->setObjectName(QStringLiteral("voiceBubbleLabel"));
+        statusLabel->setStyleSheet(QStringLiteral("color: %1; font-size: 11px;")
+                                       .arg(m_dark ? QStringLiteral("#bfd7ff") : QStringLiteral("#1e3a5f")));
+        statusLayout->addWidget(statusLabel);
+        statusLayout->addStretch();
+
+        const QString btnStyle = m_dark
+            ? QStringLiteral(
+                "QPushButton { color: #e8f0ff; background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.22); "
+                "border-radius: 4px; padding: 2px 8px; font-size: 11px; }"
+                "QPushButton:hover { background: rgba(255,255,255,0.22); }")
+            : QStringLiteral(
+                "QPushButton { color: #1e3a5f; background: rgba(0,0,0,0.06); border: 1px solid rgba(0,0,0,0.16); "
+                "border-radius: 4px; padding: 2px 8px; font-size: 11px; }"
+                "QPushButton:hover { background: rgba(0,0,0,0.12); }");
+
+        auto *cancelBtn = new QPushButton(QStringLiteral("Cancel"), statusRow);
+        cancelBtn->setObjectName(QStringLiteral("cancelVoice"));
+        cancelBtn->setCursor(Qt::PointingHandCursor);
+        cancelBtn->setStyleSheet(btnStyle);
+        connect(cancelBtn, &QPushButton::clicked, this, [this] { cancelPendingVoice(true); });
+        statusLayout->addWidget(cancelBtn);
+
+        if (auto *outer = qobject_cast<QVBoxLayout *>(bubble->layout())) {
+            if (preview.isEmpty() && outer->count() > 0) {
+                if (auto *inner = qobject_cast<QHBoxLayout *>(outer->itemAt(0)->layout())) {
+                    inner->addWidget(statusRow, 1, Qt::AlignVCenter);
+                } else {
+                    outer->addWidget(statusRow);
+                }
+            } else {
+                outer->addWidget(statusRow);
+            }
+        }
+        statusRow->show();
+        m_pendingVoice.statusRow = statusRow;
+        m_pendingVoice.statusLabel = statusLabel;
+    }
+
+    m_voiceClock->start();
+    voiceButton();
+    if (m_voice == "recording") send({{"type", "voice"}, {"action", "stop"}});
+}
+
+void ChatView::finishPendingVoice(const QString &heard) {
+    if (!m_pendingVoice.active) return;
+    PendingVoice done = std::exchange(m_pendingVoice, {});
+    if (m_voice != "recording") m_voiceClock->stop();
+    if (done.statusRow) {
+        done.statusRow->hide();
+        done.statusRow->deleteLater();
+    }
+
+    const QString sep = (done.prefix.isEmpty() || done.prefix.back().isSpace()) ? QString() : QStringLiteral(" ");
+    const QString afterSep = (done.suffix.isEmpty() || done.suffix.front().isSpace()) ? QString() : QStringLiteral(" ");
+    const QString combined = (done.prefix + sep + heard + afterSep + done.suffix).trimmed();
+
+    QStringList images;
+    QString text;
+    qsizetype pos = 0;
+    for (auto it = imageTag().globalMatch(combined); it.hasNext();) {
+        const auto match = it.next();
+        const QString file = done.files.value(match.captured(1).toInt() - 1);
+        if (file.isEmpty()) continue;
+        if (!images.contains(file)) images << file;
+        text += combined.mid(pos, match.capturedStart() - pos) + QStringLiteral("[Image #%1]").arg(images.indexOf(file) + 1);
+        pos = match.capturedEnd();
+    }
+    text += combined.mid(pos);
+
+    QString finalText;
+    qsizetype ppos = 0;
+    for (auto it = pasteTag().globalMatch(text); it.hasNext();) {
+        const auto match = it.next();
+        const int idx = match.captured(1).toInt() - 1;
+        if (idx < 0 || idx >= done.pastes.size()) continue;
+        finalText += text.mid(ppos, match.capturedStart() - ppos) + done.pastes.at(idx).sent;
+        ppos = match.capturedEnd();
+    }
+    finalText += text.mid(ppos);
+
+    if (finalText.startsWith(QLatin1Char('/'))) {
+        if (done.row) {
+            for (int i = m_exchanges.size() - 1; i >= 0; --i) {
+                if (m_exchanges[i].row == done.row) {
+                    m_exchanges.removeAt(i);
+                    break;
+                }
+            }
+            done.row->hide();
+            done.row->deleteLater();
+        }
+    } else if (done.view) {
+        done.view->pictures = images;
+        done.view->show(finalText, false);
+        done.view->setVisible(true);
+        done.view->hug();
+        if (done.copyBtn) {
+            done.copyBtn->setProperty("copyText", finalText);
+            done.copyBtn->show();
+        }
+        for (int i = m_exchanges.size() - 1; i >= 0; --i) {
+            if (m_exchanges[i].row == done.row) {
+                m_exchanges[i].message = finalText;
+                break;
+            }
+        }
+        m_talkTimer.start();
+    } else {
+        addUserBubble(finalText, images, true);
+    }
+
+    remember(finalText);
+    QJsonObject message{{"type", "send"}, {"text", finalText}, {"images", QJsonArray::fromStringList(images)}};
+    message.insert("voice", true);
+
+    const bool connected = m_socket && m_socket->state() == QLocalSocket::ConnectedState;
+    if (connected && !finalText.startsWith(QLatin1Char('/'))) {
+        m_pendingUsers.append({finalText, images, true});
+    }
+    if (!connected) {
+        auto *note = new QLabel(QStringLiteral("Not sent: the chat is not connected to the agent."));
+        note->setObjectName(QStringLiteral("notSent"));
+        note->setTextFormat(Qt::PlainText);
+        note->setWordWrap(true);
+        note->setAlignment(Qt::AlignRight);
+        append(note);
+        m_talkTimer.start();
+    }
+    if (connected && !m_newSession.isEmpty() && !m_newAcknowledged) m_heldSends << message;
+    else send(message);
+}
+
+void ChatView::cancelPendingVoice(bool restoreDraft, bool notifyHost) {
+    if (!m_pendingVoice.active) return;
+    PendingVoice cancelled = std::exchange(m_pendingVoice, {});
+    if (m_voice != "recording") m_voiceClock->stop();
+    if (cancelled.row) {
+        for (int i = m_exchanges.size() - 1; i >= 0; --i) {
+            if (m_exchanges[i].row == cancelled.row) {
+                m_exchanges.removeAt(i);
+                break;
+            }
+        }
+        cancelled.row->hide();
+        cancelled.row->deleteLater();
+        m_talkTimer.start();
+    }
+    if (notifyHost && (m_voice == "recording" || m_voice == "transcribing")) {
+        send({{"type", "voice"}, {"action", "cancel"}});
+    }
+    const QString draftText = cancelled.prefix + cancelled.suffix;
+    if (restoreDraft && !draftText.isEmpty() && m_input->toPlainText().trimmed().isEmpty()) {
+        m_input->setPlainText(draftText);
+        m_pastes = cancelled.pastes;
+        m_files = cancelled.files;
+        QTextCursor c = m_input->textCursor();
+        c.setPosition(qMin<int>(cancelled.prefix.size(), draftText.size()));
+        m_input->setTextCursor(c);
+        focusInput();
+    }
+    voiceButton();
 }
 
 // Up and Down go through what you have sent, as in the terminal: from the first and last lines of the box, so
@@ -2154,9 +2643,18 @@ void ChatView::remember(QString text) {
 }
 
 void ChatView::submit() {
-    if (m_voice == "recording" || m_voice == "transcribing") { // sent once it is written down
-        m_sendHeard = true;
-        if (m_voice == "recording") send({{"type", "voice"}, {"action", "stop"}});
+    if ((m_voice == "recording" || m_voice == "transcribing") && !m_pendingVoice.active) {
+        if (m_liveDictation.usingLiveVoice) {
+            m_liveDictation.submitOnFinal = true;
+            if (m_voice == "recording") {
+                m_voice = QStringLiteral("transcribing");
+                m_voiceClock->stop();
+                voiceButton();
+                stopLiveVoice();
+            }
+            return;
+        }
+        startPendingVoice();
         return;
     }
     if (m_compacting) return; // the send already waits for the compactor
@@ -2204,8 +2702,8 @@ void ChatView::submit() {
     m_files.clear();
     m_pastes.clear();
     m_follow = true;
-    // Shown at once, even while a reply runs. Queued so that the host's echo (receive) is matched to it and not shown twice.
-    if (!text.startsWith(QLatin1Char('/'))) {
+    // Shown at once when idle; while running, the host queues it in the queue pill until dequeued.
+    if (!text.startsWith(QLatin1Char('/')) && !m_running) {
         flushDelta(); // what the agent says next goes below this
         m_live = nullptr;
         m_steps = nullptr;
@@ -2323,10 +2821,11 @@ void ChatView::runShell(const QString &command) {
         });
     });
 
-    connect(copyBtn, &QToolButton::clicked, card, [command, out] {
+    connect(copyBtn, &QToolButton::clicked, card, [this, command, out] {
         if (auto *cb = QGuiApplication::clipboard()) {
             const QString text = out->toPlainText();
             cb->setText(text.isEmpty() ? command : text);
+            Toast::show(this, text.isEmpty() ? QStringLiteral("Command copied") : QStringLiteral("Output copied"), m_dark);
         }
     });
 
@@ -2522,6 +3021,7 @@ void ChatView::newSession() {
     }
     if (!m_newSession.isEmpty()) return; // one at a time: a second press waits for the first
     cancelCompaction();
+    cancelPendingVoice();
     const bool inBlank = m_draftKeyKnown && m_draftKey.isEmpty(); // the text typed in the chat not named yet
     m_newSession = QStringLiteral("pending-%1").arg(QDateTime::currentMSecsSinceEpoch());
     m_sessionBeforeNew = m_state.value("session").toString();
@@ -2551,6 +3051,9 @@ void ChatView::switchDraft(const QString &key) {
     }
     if (key == m_draftKey) return;
     cancelCompaction();
+    cancelPendingVoice();
+    if (m_liveDictation.usingLiveVoice) cancelVoice();
+    else m_liveDictation = {};
     const Draft leaving{m_input->toPlainText(), m_pastes, m_files};
     if (leaving.text.isEmpty() && leaving.pastes.isEmpty() && leaving.files.isEmpty()) m_drafts.remove(m_draftKey);
     else m_drafts[m_draftKey] = leaving;
@@ -2578,6 +3081,7 @@ ChatView::Draft ChatView::mergeDrafts(const Draft &first, const Draft &second) c
 void ChatView::openSession(const QString &id) {
     if (id.isEmpty() || id == m_newSession) return;
     cancelCompaction();
+    cancelPendingVoice();
     switchDraft(id);
     m_newSession.clear();
     m_newAcknowledged = false;
@@ -2593,6 +3097,7 @@ void ChatView::giveUpNewSession() {
     const QString pending = m_newSession;
     const QString current = m_sessionBeforeNew;
     cancelCompaction();
+    cancelPendingVoice();
     m_newSession.clear();
     m_newAcknowledged = false;
     const Draft typed{m_input->toPlainText(), m_pastes, m_files};
@@ -2967,6 +3472,8 @@ void ChatView::showState(const QJsonObject &state) {
     showQueue();
     m_statusText = state.value("status").toString();
     setRunning(state.value("running").toBool());
+    m_suggestion = state.value("suggestion").toString().simplified();
+    updatePlaceholder();
     updateStatusBar();
     showPullRequest(state.value("pr").toObject()); // after the buttons it has to share the row with
     QToolButton *refresh = static_cast<PullRequestCard *>(m_pr)->refresh;
@@ -3355,10 +3862,11 @@ QFrame *ChatView::addUserBubble(const QString &typed, const QStringList &picture
     const QIcon copiedIcon(lineIcon(QByteArrayLiteral("<path d='M4.5 10.5l3.5 3.5 7.5-8'/>"), iconColor, 14));
     copyBtn->setIcon(copyIcon);
     copyBtn->setIconSize(QSize(14, 14));
-    connect(copyBtn, &QToolButton::clicked, copyBtn, [copyBtn, copyIcon, copiedIcon] {
+    connect(copyBtn, &QToolButton::clicked, copyBtn, [this, copyBtn, copyIcon, copiedIcon] {
         QApplication::clipboard()->setText(copyBtn->property("copyText").toString());
         copyBtn->setIcon(copiedIcon);
         copyBtn->setToolTip(QStringLiteral("Copied"));
+        Toast::show(this, QStringLiteral("Message copied"), m_dark);
         QTimer::singleShot(1500, copyBtn, [copyBtn, copyIcon] {
             copyBtn->setIcon(copyIcon);
             copyBtn->setToolTip(QStringLiteral("Copy message"));
@@ -4233,6 +4741,10 @@ bool ChatView::eventFilter(QObject *obj, QEvent *e) {
 }
 
 void ChatView::keyPressEvent(QKeyEvent *e) {
+    if (e->key() == Qt::Key_Escape && (m_voice == "recording" || m_voice == "transcribing")) {
+        cancelVoice();
+        return;
+    }
     if (e->key() == Qt::Key_Escape && m_running) return send({{"type", "stop"}});
     QWidget::keyPressEvent(e);
 }
@@ -4423,6 +4935,8 @@ void ChatView::restyle() {
         "#composer[shell=\"true\"] { border: 1.5px solid #d97706; }"
         "#composer[shell=\"true\"] QPlainTextEdit { font-family: Menlo, Consolas, monospace; font-size: 13px; }"
         "QLabel#shellBadge { color: #d97706; font-size: 11px; font-weight: 600; }"
+        "QLabel#voiceBadge { color: @accent; font-size: 11px; font-weight: 600; }"
+        "QLabel#voiceBadge[recording=\"true\"] { color: #ef4444; }"
         "#shellCard { background: @panel; border: 1px solid @edge; border-left: 3px solid #d97706; border-radius: 10px; }"
         "QLabel#shellCmd { color: @text; font-family: Menlo, Consolas, monospace; font-size: 12px; font-weight: 600; }"
         "QLabel#shellStatus { color: #d97706; font-size: 11px; font-weight: 600; }"

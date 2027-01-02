@@ -1,4 +1,5 @@
 #include "PaneHeader.h"
+#include "Toast.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QContextMenuEvent>
@@ -721,6 +722,7 @@ void PaneHeader::showFolderMenu(const QPoint &globalPos) {
     auto *copyPath = menu.addAction(MenuStyle::makeIcon(MenuIcons::kCopy, m_dark), QStringLiteral("Copy Path"));
     connect(copyPath, &QAction::triggered, this, [this] {
         QApplication::clipboard()->setText(m_lastCwd);
+        Toast::show(this, QStringLiteral("Path copied"), m_dark);
     });
 
     menu.addSeparator();

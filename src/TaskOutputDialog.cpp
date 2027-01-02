@@ -1,5 +1,6 @@
 #include "TaskOutputDialog.h"
 #include "MenuStyle.h"
+#include "Toast.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QDateTime>
@@ -73,6 +74,7 @@ TaskOutputDialog::TaskOutputDialog(const QString &command, QWidget *parent)
     m_copyBtn->setCursor(Qt::PointingHandCursor);
     connect(m_copyBtn, &QPushButton::clicked, this, [this] {
         QApplication::clipboard()->setText(m_outputView->toPlainText());
+        Toast::show(this, QStringLiteral("Output copied"), true);
     });
     btnLayout->addWidget(m_copyBtn);
 
