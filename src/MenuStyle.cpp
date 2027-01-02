@@ -180,8 +180,9 @@ const MenuStyle::Colors &MenuStyle::colors(bool dark) {
 
 bool MenuStyle::menuHasIcons(const QMenu *menu) {
     if (!menu) return true;
+    const bool toggleSwitches = menu->property("toggleSwitches").toBool();
     for (const QAction *a : menu->actions()) {
-        if (!a->isSeparator() && (!a->icon().isNull() || a->isCheckable())) {
+        if (!a->isSeparator() && (!a->icon().isNull() || (!toggleSwitches && a->isCheckable()))) {
             return true;
         }
     }
@@ -290,8 +291,10 @@ void MenuStyle::drawControl(ControlElement element, const QStyleOption *opt, QPa
 
         const auto *menu = qobject_cast<const QMenu *>(widget);
         const bool hasIcons = menuHasIcons(menu);
+        const bool toggleSwitch = menu && menu->property("toggleSwitches").toBool()
+            && mopt->checkType != QStyleOptionMenuItem::NotCheckable;
 
-        if (mopt->checked) {
+        if (mopt->checked && !toggleSwitch) {
             p->save();
             p->setPen(QPen(selected ? c.textSel : c.selBorder, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             QPainterPath check;
@@ -332,7 +335,8 @@ void MenuStyle::drawControl(ControlElement element, const QStyleOption *opt, QPa
         title = clean;
 
         const int textX = r.left() + (hasIcons ? 36 : 14);
-        const int textRight = r.right() - (mopt->menuItemType == QStyleOptionMenuItem::SubMenu ? 26 : (shortcut.isEmpty() ? 12 : 65));
+        const int rightPad = toggleSwitch ? 56 : (mopt->menuItemType == QStyleOptionMenuItem::SubMenu ? 26 : (shortcut.isEmpty() ? 12 : 65));
+        const int textRight = r.right() - rightPad;
         const QRect textRect(textX, r.top(), std::max(0, textRight - textX), r.height());
 
 #if defined(Q_OS_MACOS)
@@ -353,6 +357,28 @@ void MenuStyle::drawControl(ControlElement element, const QStyleOption *opt, QPa
             p->setFont(scFont);
             p->setPen(selected ? c.shortcutSel : c.shortcut);
             p->drawText(QRect(r.left(), r.top(), r.width() - 12, r.height()), Qt::AlignRight | Qt::AlignVCenter, shortcut);
+        }
+
+        if (toggleSwitch) {
+            constexpr int kButtonW = 36;
+            constexpr int kButtonH = 20;
+            constexpr int kButtonMargin = 10;
+            const bool on = mopt->checked;
+            const QRect btn(r.right() - kButtonW - kButtonMargin, r.center().y() - kButtonH / 2, kButtonW, kButtonH);
+            p->save();
+            p->setRenderHint(QPainter::Antialiasing, true);
+            const QColor fill = on ? QColor(QStringLiteral("#16a34a")) : QColor(128, 128, 128, 70);
+            const QColor border = on ? QColor(QStringLiteral("#22c55e")) : QColor(148, 163, 184, 120);
+            p->setBrush(fill);
+            p->setPen(QPen(border, 1.0));
+            p->drawRoundedRect(btn, kButtonH / 2.0, kButtonH / 2.0);
+            QFont f = font;
+            f.setPixelSize(11);
+            f.setWeight(QFont::DemiBold);
+            p->setFont(f);
+            p->setPen(on ? QColor(Qt::white) : (selected ? c.textSel : c.text));
+            p->drawText(btn, Qt::AlignCenter, on ? QStringLiteral("On") : QStringLiteral("Off"));
+            p->restore();
         }
 
         if (mopt->menuItemType == QStyleOptionMenuItem::SubMenu) {
@@ -382,6 +408,8 @@ QSize MenuStyle::sizeFromContents(ContentsType type, const QStyleOption *opt, co
         if (mopt) {
             const auto *menu = qobject_cast<const QMenu *>(widget);
             const bool hasIcons = menuHasIcons(menu);
+            const bool toggleSwitch = menu && menu->property("toggleSwitches").toBool()
+                && mopt->checkType != QStyleOptionMenuItem::NotCheckable;
             const int leftPad = hasIcons ? 36 : 14;
 
             QString title = mopt->text;
@@ -409,7 +437,9 @@ QSize MenuStyle::sizeFromContents(ContentsType type, const QStyleOption *opt, co
                 QFontMetrics scFm(scFont);
                 w += 24 + scFm.horizontalAdvance(shortcut);
             }
-            if (mopt->menuItemType == QStyleOptionMenuItem::SubMenu) {
+            if (toggleSwitch) {
+                w += 56;
+            } else if (mopt->menuItemType == QStyleOptionMenuItem::SubMenu) {
                 w += 24;
             } else {
                 w += 16;

@@ -1602,7 +1602,9 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     m_headerRows = rows;
     header->installEventFilter(this);
     m_sidebarButton = new QToolButton(header);
-    m_sidebarButton->setText(QStringLiteral("☰"));
+    m_sidebarButton->setIcon(QIcon(lineIcon(QByteArrayLiteral("<path d='M3.5 5.5h13M3.5 10h13M3.5 14.5h13'/>"),
+                                            QByteArrayLiteral("#8b919c"), 20)));
+    m_sidebarButton->setIconSize(QSize(20, 20));
     m_sidebarButton->setToolTip(QStringLiteral("Sessions"));
     connect(m_sidebarButton, &QToolButton::clicked, this, [this] {
         if (width() < m_layoutOptions.sidebarThresholdPx) {
@@ -1699,7 +1701,8 @@ ChatView::ChatView(QLocalSocket *socket, bool dark, QWidget *parent) : QWidget(p
     });
     top->addWidget(m_gitMenu);
     m_settingsButton = new QToolButton(header);
-    m_settingsButton->setText(QStringLiteral("⚙"));
+    m_settingsButton->setIcon(MenuStyle::makeIcon(MenuIcons::kSettings, m_dark, "#8b919c"));
+    m_settingsButton->setIconSize(QSize(16, 16));
     m_settingsButton->setToolTip(QStringLiteral("Settings"));
     m_settingsButton->setAccessibleName(QStringLiteral("settings"));
     connect(m_settingsButton, &QToolButton::clicked, this, [this] { showSettings(); });
@@ -3843,6 +3846,7 @@ void ChatView::showOptions() {
     auto *menu = new StayOpenMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
     menu->setObjectName(QStringLiteral("optionsMenu"));
+    menu->setProperty("toggleSwitches", true);
     MenuStyle::apply(menu, m_dark);
     for (const QJsonValue &v : m_state.value("options").toArray()) {
         const QJsonObject o = v.toObject();
