@@ -2108,8 +2108,8 @@ private slots:
         // Pressing New shows a placeholder row at once, without waiting for the host.
         newChat->click();
         QCOMPARE(list->count(), 2);
-        QCOMPARE(list->item(1)->text(), QStringLiteral("New chat"));
-        QVERIFY(list->item(1)->data(Qt::UserRole).toString().startsWith(QStringLiteral("pending-")));
+        QCOMPARE(list->item(0)->text(), QStringLiteral("New chat")); // first, above the open ones
+        QVERIFY(list->item(0)->data(Qt::UserRole).toString().startsWith(QStringLiteral("pending-")));
         const auto sent = written(program);
         bool asked = false;
         for (const QJsonObject &m : sent) asked |= m.value("type").toString() == QLatin1String("new");
@@ -2147,7 +2147,7 @@ private slots:
                       {"sessions", QJsonArray{QJsonObject{{"id", "a"}, {"title", "first"}, {"open", true}}}}});
         chat.receive({{"type", "reset"}, {"items", QJsonArray{}}});
         QCOMPARE(list->count(), 2);
-        QVERIFY(list->item(1)->data(Qt::UserRole).toString().startsWith(QStringLiteral("pending-")));
+        QVERIFY(list->item(0)->data(Qt::UserRole).toString().startsWith(QStringLiteral("pending-")));
 
         // Submitting on the unnamed new session must send immediately instead of trapping in m_heldSends.
         QTest::keyClicks(input, "hello new");

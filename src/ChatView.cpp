@@ -2677,11 +2677,11 @@ void ChatView::showSessions() {
             continue;
         (isOpen ? open : history).append(entry);
     }
-    if (!m_newSession.isEmpty()) { // the chat just asked for, after the open ones
+    if (!m_newSession.isEmpty()) { // the chat just asked for is the first open one
         const QJsonObject pending{{"id", m_newSession}, {"title", QStringLiteral("New chat")}, {"tip", QStringLiteral("New chat")},
             {"running", false}, {"open", true}, {"cross", false}, {"mark", QString()}};
-        open.append(pending);
-        allOpen.append(pending);
+        open.prepend(pending);
+        allOpen.prepend(pending);
     }
     m_undo->setVisible(gone);
     QJsonArray rows = open;
